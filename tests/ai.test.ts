@@ -194,6 +194,20 @@ describe("privacy & prompt injection", () => {
     expect(turn.notices.join(" ")).toMatch(/omitieron/);
   });
 
+  it("ask() trusts stored restricted flags, not the caller", async () => {
+    const conv = await import("../src/ai/conversations");
+    const db = await freshDb();
+    await setSetting(db, "ai.config", cfg({ mode: "balanced", providers: { ...cfg().providers, ollama: { ...cfg().providers.ollama, enabled: false } } }));
+    const id = await conv.createConversation(db, "c");
+    await conv.addMessage(db, id, { role: "user", content: "q1" });
+    await conv.addMessage(db, id, { role: "assistant", content: "RESPUESTA LOCAL", restricted: true });
+    let sent = "";
+    const p = aiPlatform({ gemini: (req) => { sent = JSON.stringify(req.body); return { status: 200, body: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } }; } });
+    await ask(db, p, { conversationId: id, history: [{ role: "assistant", content: "RESPUESTA LOCAL" }], question: "q2" });
+    expect(sent).toContain("q1");
+    expect(sent).not.toContain("RESPUESTA LOCAL");
+  });
+
   it("read tools apply privacy filters before results reach an external model", async () => {
     const db = await freshDb();
     const s = await createDoc(db, { title: "Historial clínico", content: "diagnóstico reservado" });

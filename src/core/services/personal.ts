@@ -125,6 +125,11 @@ export async function resolveInbox(db: Db, id: string, status: "processed" | "di
   bus.emit("inbox");
 }
 
+export async function reopenInbox(db: Db, id: string) {
+  await db.execute("UPDATE inbox_items SET status = 'new', processed_at = NULL WHERE id = ?", [id]);
+  bus.emit("inbox");
+}
+
 // ---------- notifications ----------
 export interface Notification { id: string; title: string; body: string; level: string; ref: string | null; read: number; created_at: string }
 export async function notify(db: Db, title: string, body = "", level: "info" | "warning" | "error" | "success" = "info", r: string | null = null) {

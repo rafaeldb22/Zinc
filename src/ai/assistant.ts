@@ -15,6 +15,7 @@ import { search } from "../core/services/search";
 import { getSetting } from "../core/services/settings";
 import { availableProviders, loadAiConfig, runAI, type RunOptions } from "./client";
 import { formatSources, needsLocal, privacyAllows, queryVector, retrieve, type Source } from "./rag";
+import { messagesOf } from "./conversations";
 import type { AiTask, ChatMessage, ProviderId } from "./types";
 
 export const SYSTEM_PROMPT = `Eres el asistente personal integrado en Zinc, el sistema operativo personal y segundo cerebro de su propietario. Responde en español, con precisión y de forma concisa, usando Markdown.
@@ -220,6 +221,8 @@ async function personalContext(db: Db): Promise<string> {
 export interface AskOptions {
   /** `restricted` marks replies generated from local-only context (persisted per message). */
   history: (ChatMessage & { restricted?: boolean })[];
+  /** When set, history (and its restricted flags) is read from the database, not from the caller. */
+  conversationId?: string;
   question: string;
   task?: AiTask;
   projectId?: string;
@@ -231,6 +234,9 @@ export interface AskOptions {
 let proposalSeq = 0;
 
 export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<AssistantTurn> {
+  const past = o.conversationId
+    ? (await messagesOf(db, o.conversationId)).map((m) => ({ role: m.role, content: m.content, restricted: !!m.restricted }))
+    : o.history;
   const config = await loadAiConfig(db);
   const qv = await queryVector(db, platform, o.question);
   let sources = await retrieve(db, o.question, { projectId: o.projectId, queryVector: qv.vector, embedModel: qv.model });
@@ -246,11 +252,11 @@ export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<As
     }
   }
   // Earlier replies built from local-only context: keep the whole turn local, or drop them if no local model exists.
-  let history: ChatMessage[] = o.history.slice(-12);
-  if (o.history.slice(-12).some((m) => m.restricted)) {
+  let history: ChatMessage[] = past.slice(-12);
+  if (past.slice(-12).some((m) => m.restricted)) {
     if (localAvailable) requiresLocal = true;
     else {
-      history = o.history.slice(-12).filter((m) => !m.restricted);
+      history = past.slice(-12).filter((m) => !m.restricted);
       notices.push("Se omitieron del historial respuestas basadas en información de solo procesamiento local.");
     }
   }

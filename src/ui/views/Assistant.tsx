@@ -75,22 +75,23 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
     const q = input.trim();
     if (!q || busy) return;
     setInput(""); setBusy(true);
-    const history = msgs.filter((m) => !m.streaming).map((m) => ({ role: m.role, content: m.content, restricted: m.restricted }));
     setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", streaming: true }]);
     try {
       let id = idRef.current;
       if (!id) { id = await createConversation(app.db, q.slice(0, 60), projectId || null); idRef.current = id; onCreated(id); }
-      await addMessage(app.db, id, { role: "user", content: q });
       const [p, m] = model ? model.split("|") : [];
       const turn = await ask(app.db, app.platform, {
-        history, question: q, projectId: projectId || undefined,
+        history: [], conversationId: id, question: q, projectId: projectId || undefined,
         prefer: p && m ? { provider: p as ProviderId, model: m } : undefined,
         onDelta: (t) => { setMsgs((all) => { const c = [...all]; const last = c.at(-1)!; c[c.length - 1] = { ...last, content: last.content + t }; return c; }); },
         confirm: ({ provider, model: mm, usd }) => confirmDialog(`Esta consulta usará ${PROVIDER_NAME[provider]} (${mm}), un servicio de pago.`, { confirmText: `Continuar (~${usd.toFixed(4)} USD)`, danger: false, detail: "Puedes cambiar el umbral de confirmación y los límites en Configuración → Presupuestos." }),
       });
+      // Saved after ask(): ask() reads prior history (with restricted flags) from the database.
+      await addMessage(app.db, id, { role: "user", content: q });
       await addMessage(app.db, id, { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources, provider: turn.provider, model: turn.model });
-      setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd }]);
+      setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd }]);
     } catch (e) {
+      if (idRef.current) await addMessage(app.db, idRef.current, { role: "user", content: q }).catch(() => {});
       setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: `**No se pudo completar la consulta.** ${e instanceof Error ? e.message : String(e)}`, notices: [] }]);
     } finally { setBusy(false); }
   };

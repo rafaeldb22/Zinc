@@ -243,7 +243,8 @@ CREATE TABLE backups (
 );
 `,
   // v2: assistant replies built from local-only context must never be replayed to external providers.
-  `ALTER TABLE messages ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE messages ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;
+   UPDATE messages SET restricted = 1 WHERE role = 'assistant';`, // fail closed: provenance of older replies is unknown
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

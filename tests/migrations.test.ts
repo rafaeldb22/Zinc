@@ -25,3 +25,16 @@ describe("migrations", () => {
     expect(await db.query("SELECT * FROM settings")).toHaveLength(0);
   });
 });
+
+describe("migration v2", () => {
+  it("marks pre-existing assistant replies as restricted (fail closed)", async () => {
+    const { MIGRATIONS } = await import("../src/core/db/migrations");
+    const db = nodeDb();
+    await db.batch([{ sql: MIGRATIONS[0]! }, { sql: "PRAGMA user_version = 1" }]);
+    await db.execute("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('c','c','x','x')");
+    await db.execute("INSERT INTO messages(id, conversation_id, role, content, created_at) VALUES ('a','c','assistant','r','x'), ('u','c','user','q','x')");
+    await migrate(db);
+    const rows = await db.query<{ id: string; restricted: number }>("SELECT id, restricted FROM messages ORDER BY id");
+    expect(rows).toEqual([{ id: "a", restricted: 1 }, { id: "u", restricted: 0 }]);
+  });
+});

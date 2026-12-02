@@ -6,6 +6,7 @@ import { audit, type Actor } from "./audit";
 import { indexItem, unindexItem } from "./search";
 import { extractInlineTags, syncTags, tagsOf } from "./tags";
 import { suggestRelation, syncWikiLinks } from "./relations";
+import { getSetting } from "./settings";
 
 export type DocKind = "note" | "file" | "link" | "idea" | "conversation" | "transcript" | "email";
 export type Privacy = "public" | "private" | "confidential" | "local_only" | "excluded";
@@ -113,7 +114,7 @@ export async function createDoc(db: Db, n: NewDoc, actor: Actor = "user"): Promi
     `INSERT INTO documents(id, kind, title, content, folder, source, source_ref, mime, ext, size, sha256, stored_path, privacy, project_id, properties, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [id, kind, title, content, n.folder ?? "", n.source ?? "manual", n.sourceRef ?? null, n.mime ?? null, n.ext ?? null,
-      n.size ?? null, n.sha256 ?? (await sha256Text(content)), n.storedPath ?? null, n.privacy ?? "private",
+      n.size ?? null, n.sha256 ?? (await sha256Text(content)), n.storedPath ?? null, n.privacy ?? (await getSetting<Privacy>(db, "privacy.defaultDocument", "private")),
       n.projectId ?? null, JSON.stringify(n.properties ?? {}), n.status ?? "ready", now, now],
   );
   await afterContentChange(db, id);
