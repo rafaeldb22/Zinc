@@ -8,6 +8,8 @@ export function fakePlatform(files: Record<string, string> = {}): Platform & { s
   const no = () => Promise.reject(new Error("no disponible en pruebas"));
   return {
     stored, written,
+    pickFiles: async () => [], pickFolder: async () => null, pickSave: async () => null, revokeFolder: async () => {},
+    setResident: async () => {}, backupList: async () => [], backupDelete: no,
     async importFile(src) {
       const content = files[src];
       if (content === undefined) throw new Error(`no existe: ${src}`);

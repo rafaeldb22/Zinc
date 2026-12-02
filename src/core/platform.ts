@@ -8,6 +8,14 @@ export interface BackupInfo { path: string; sha256: string; size: number; filesC
 export interface AiHttpRequest { provider: string; method: "GET" | "POST"; path: string; body?: unknown; base_url?: string }
 
 export interface Platform {
+  /** Native dialogs run by the backend; picked paths are the only ones file commands accept. */
+  pickFiles(multiple: boolean, extensions?: string[]): Promise<string[]>;
+  pickFolder(): Promise<string | null>;
+  pickSave(defaultName: string, extension: string): Promise<string | null>;
+  revokeFolder(path: string): Promise<void>;
+  setResident(on: boolean): Promise<void>;
+  backupList(dir: string | null): Promise<DirEntry[]>;
+  backupDelete(path: string): Promise<void>;
   importFile(src: string): Promise<ImportedFile>;
   readText(stored: string): Promise<string>;
   readBase64(stored: string): Promise<string>;
@@ -31,6 +39,13 @@ export interface Platform {
 }
 
 export const tauriPlatform: Platform = {
+  pickFiles: (multiple, extensions = []) => invoke("pick_files", { multiple, extensions }),
+  pickFolder: () => invoke("pick_folder"),
+  pickSave: (defaultName, extension) => invoke("pick_save", { defaultName, extension }),
+  revokeFolder: (path) => invoke("revoke_folder", { path }),
+  setResident: (on) => invoke("set_resident", { on }),
+  backupList: (dir) => invoke("backup_list", { dir }),
+  backupDelete: (path) => invoke("backup_delete", { path }),
   importFile: (src) => invoke("file_import", { src }),
   readText: (stored) => invoke("file_read_text", { stored }),
   readBase64: (stored) => invoke("file_read_base64", { stored }),

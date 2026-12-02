@@ -1,5 +1,6 @@
 //! Local file store, folder scanning for connectors, exports and SQLite backups.
 //! Originals are copied into a content-addressed store (`files/ab/abcdef….ext`) and never modified.
+use crate::access::Access;
 use crate::db::{self, Db};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -110,13 +111,11 @@ pub fn data_info(paths: State<Paths>) -> serde_json::Value {
 
 /// Persists the chosen data folder; takes effect on next start (the DB is already open).
 #[tauri::command]
-pub fn set_data_dir(paths: State<Paths>, dir: Option<String>) -> Result<(), String> {
+pub fn set_data_dir(paths: State<Paths>, access: State<Access>, dir: Option<String>) -> Result<(), String> {
     let mut cfg = serde_json::json!({});
     if let Some(d) = dir {
         let p = PathBuf::from(&d);
-        if !p.is_absolute() {
-            return Err("la carpeta debe ser una ruta absoluta".into());
-        }
+        access.check(&p)?;
         fs::create_dir_all(&p).map_err(|e| e.to_string())?;
         cfg["dataDir"] = serde_json::Value::String(d);
     }
@@ -124,8 +123,9 @@ pub fn set_data_dir(paths: State<Paths>, dir: Option<String>) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub fn file_import(paths: State<Paths>, src: String) -> Result<Imported, String> {
+pub fn file_import(paths: State<Paths>, access: State<Access>, src: String) -> Result<Imported, String> {
     let src = PathBuf::from(src);
+    access.check(&src)?;
     let meta = fs::metadata(&src).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("no es un archivo".into());
@@ -196,8 +196,9 @@ pub struct Entry {
 
 /// Lists files under an authorized folder (chosen by the user through the native dialog).
 #[tauri::command]
-pub fn dir_scan(root: String, recursive: bool) -> Result<Vec<Entry>, String> {
+pub fn dir_scan(access: State<Access>, root: String, recursive: bool) -> Result<Vec<Entry>, String> {
     let root = PathBuf::from(root);
+    access.check(&root)?;
     if !root.is_dir() {
         return Err("la carpeta no existe".into());
     }
@@ -231,20 +232,26 @@ pub fn dir_scan(root: String, recursive: bool) -> Result<Vec<Entry>, String> {
 }
 
 #[tauri::command]
-pub fn ext_read_text(root: String, rel: String) -> Result<String, String> {
+pub fn ext_read_text(access: State<Access>, root: String, rel: String) -> Result<String, String> {
+    access.check(Path::new(&root))?;
     read_text(&contained(Path::new(&root), &rel)?)
 }
 
 #[tauri::command]
-pub fn ext_resolve(root: String, rel: String) -> Result<String, String> {
+pub fn ext_resolve(access: State<Access>, root: String, rel: String) -> Result<String, String> {
+    access.check(Path::new(&root))?;
     Ok(contained(Path::new(&root), &rel)?.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub fn file_write_text(path: String, content: String) -> Result<(), String> {
+pub fn file_write_text(access: State<Access>, path: String, content: String) -> Result<(), String> {
     let p = PathBuf::from(path);
-    if !p.is_absolute() {
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("ruta inválida".into());
+    }
+    access.check(&p)?;
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::write(p, content).map_err(|e| e.to_string())
 }
@@ -260,11 +267,19 @@ pub struct Fetched {
 
 #[tauri::command]
 pub async fn url_fetch(url: String) -> Result<Fetched, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("solo se admiten URLs http(s)".into());
-    }
+    use futures_util::StreamExt;
+    check_public_url(&url)?;
+    // Every redirect hop is re-checked so a public URL can't bounce to a LAN/loopback address.
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || check_public_url(attempt.url().as_str()).is_err() {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
+        .redirect(policy)
         .user_agent("Zinc/0.1 (desktop)")
         .build()
         .map_err(|e| e.to_string())?;
@@ -272,9 +287,39 @@ pub async fn url_fetch(url: String) -> Result<Fetched, String> {
     let status = resp.status().as_u16();
     let final_url = resp.url().to_string();
     let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    let slice = &bytes[..bytes.len().min(MAX_FETCH)];
-    Ok(Fetched { status, content_type, body: String::from_utf8_lossy(slice).into_owned(), final_url })
+    let mut body: Vec<u8> = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        let room = MAX_FETCH - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if body.len() >= MAX_FETCH {
+            break;
+        }
+    }
+    Ok(Fetched { status, content_type, body: String::from_utf8_lossy(&body).into_owned(), final_url })
+}
+
+/// Only public http(s) hosts: rejects credentials, loopback/private/link-local IPs and local names.
+/// (Names that resolve to private IPs via DNS are not resolved here.)
+pub fn check_public_url(raw: &str) -> Result<(), String> {
+    let u = reqwest::Url::parse(raw).map_err(|_| "URL inválida".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some() {
+        return Err("solo se admiten URLs http(s) sin credenciales".into());
+    }
+    let blocked = match u.host() {
+        None => true,
+        Some(url::Host::Domain(d)) => {
+            let d = d.to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local") || d.ends_with(".internal")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    if blocked {
+        return Err("no se permiten direcciones locales o privadas".into());
+    }
+    Ok(())
 }
 
 // ---------- backups ----------
@@ -317,11 +362,12 @@ fn copy_missing(from: &Path, to: &Path) -> Result<u64, String> {
 /// `VACUUM INTO` produces a consistent snapshot even with WAL. Files are content-addressed and
 /// immutable, so a shared `files/` folder next to the snapshots only receives new blobs.
 #[tauri::command]
-pub fn backup_create(db: State<Db>, paths: State<Paths>, dest_dir: Option<String>, label: String) -> Result<BackupInfo, String> {
+pub fn backup_create(db: State<Db>, paths: State<Paths>, access: State<Access>, dest_dir: Option<String>, label: String) -> Result<BackupInfo, String> {
     if !valid_label(&label) {
         return Err("etiqueta de copia inválida".into());
     }
     let dir = dest_dir.map(PathBuf::from).unwrap_or_else(|| paths.backups());
+    access.check(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let target = dir.join(format!("zinc-{label}.db"));
     if target.exists() {
@@ -339,22 +385,28 @@ pub fn backup_create(db: State<Db>, paths: State<Paths>, dest_dir: Option<String
 }
 
 #[tauri::command]
-pub fn backup_verify(path: String) -> Result<serde_json::Value, String> {
+pub fn backup_verify(access: State<Access>, path: String) -> Result<serde_json::Value, String> {
     let p = PathBuf::from(&path);
-    let conn = rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    access.check(&p)?;
+    verify(&p)
+}
+
+fn verify(p: &Path) -> Result<serde_json::Value, String> {
+    let conn = rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
     let result: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({ "ok": result == "ok", "result": result, "schemaVersion": version, "sha256": sha256_file(&p)? }))
+    Ok(serde_json::json!({ "ok": result == "ok", "result": result, "schemaVersion": version, "sha256": sha256_file(p)? }))
 }
 
 /// Restores a snapshot. The current DB is first saved as `pre-restore-<label>.db` so nothing is lost.
 #[tauri::command]
-pub fn backup_restore(db: State<Db>, paths: State<Paths>, path: String, label: String) -> Result<(), String> {
+pub fn backup_restore(db: State<Db>, paths: State<Paths>, access: State<Access>, path: String, label: String) -> Result<(), String> {
     if !valid_label(&label) {
         return Err("etiqueta inválida".into());
     }
     let src = PathBuf::from(&path);
-    let check = backup_verify(path.clone())?;
+    access.check(&src)?;
+    let check = verify(&src)?;
     if check["ok"] != serde_json::Value::Bool(true) {
         return Err(format!("la copia no supera la verificación de integridad: {}", check["result"]));
     }
@@ -376,6 +428,36 @@ pub fn backup_restore(db: State<Db>, paths: State<Paths>, path: String, label: S
         copy_missing(&parent.join("files"), &paths.files())?;
     }
     Ok(())
+}
+
+/// Snapshots in a backups folder (default: the data folder's `backups/`).
+#[tauri::command]
+pub fn backup_list(paths: State<Paths>, access: State<Access>, dir: Option<String>) -> Result<Vec<Entry>, String> {
+    let d = dir.map(PathBuf::from).unwrap_or_else(|| paths.backups());
+    access.check(&d)?;
+    let mut out = Vec::new();
+    for e in fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".db") && (name.starts_with("zinc-") || name.starts_with("pre-restore-")) {
+            if let Ok(meta) = e.metadata() {
+                out.push(Entry { rel: name, abs: e.path().to_string_lossy().into_owned(), size: meta.len(), mtime: mtime(&meta) });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    Ok(out)
+}
+
+/// Deletes one snapshot file (retention). Only Zinc snapshot names inside authorized folders.
+#[tauri::command]
+pub fn backup_delete(access: State<Access>, path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !(name.starts_with("zinc-") && name.ends_with(".db")) {
+        return Err("solo se pueden borrar copias de Zinc".into());
+    }
+    access.check(&p)?;
+    fs::remove_file(p).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

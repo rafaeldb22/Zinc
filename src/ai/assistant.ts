@@ -12,6 +12,7 @@ import { activeMemories, getJournal, saveMemory, MEMORY_CATEGORY_LABEL, type Mem
 import { addRelation } from "../core/services/relations";
 import { loadGraph, neighbourhood } from "../core/services/graph";
 import { search } from "../core/services/search";
+import { getSetting } from "../core/services/settings";
 import { availableProviders, loadAiConfig, runAI, type RunOptions } from "./client";
 import { formatSources, needsLocal, privacyAllows, queryVector, retrieve, type Source } from "./rag";
 import type { AiTask, ChatMessage, ProviderId } from "./types";
@@ -151,7 +152,12 @@ export async function applyProposal(db: Db, p: Proposal): Promise<string> {
 async function runReadTool(db: Db, tool: string, a: Record<string, unknown>, externalSafe: (privacy: string) => boolean): Promise<string> {
   const j = (v: unknown) => JSON.stringify(v, null, 0).slice(0, 8000);
   switch (tool) {
-    case "search_documents": return j((await search(db, String(a.query), { limit: 10 })).map((h) => ({ ref: h.ref, tipo: h.kind, titulo: h.title, fragmento: h.snippet })));
+    case "search_documents": {
+      const blocked = await blockedDocRefs(db, externalSafe);
+      const journalOk = externalSafe(await getSetting<string>(db, "privacy.journal", "private"));
+      const hits = (await search(db, String(a.query), { limit: 20 })).filter((h) => !blocked.has(h.ref) && (journalOk || h.kind !== "journal"));
+      return j(hits.slice(0, 10).map((h) => ({ ref: h.ref, tipo: h.kind, titulo: h.title, fragmento: h.snippet })));
+    }
     case "get_document": {
       const d = await findDocByTitle(db, String(a.title));
       if (!d) return "No existe un documento con ese título.";
@@ -171,16 +177,24 @@ async function runReadTool(db: Db, tool: string, a: Record<string, unknown>, ext
     case "list_goals": return j((await listGoals(db, "active")).map((g) => ({ titulo: g.title, horizonte: g.horizon, fecha: g.target_date, actual: g.current_value, objetivo: g.target_value, unidad: g.metric_unit })));
     case "graph_neighbors": {
       const d = await findDocByTitle(db, String(a.title));
-      if (!d) return "No existe ese documento.";
+      if (!d || !externalSafe(d.privacy)) return "No existe ese documento o está restringido.";
       const g = neighbourhood(await loadGraph(db, { tags: true }), `doc:${d.id}`, a.depth === 2 ? 2 : 1);
-      return j(g.nodes.filter((n) => n.id !== `doc:${d.id}`).slice(0, 50).map((n) => ({ titulo: n.label, tipo: n.type })));
+      const blocked = await blockedDocRefs(db, externalSafe);
+      return j(g.nodes.filter((n) => n.id !== `doc:${d.id}` && !blocked.has(n.id)).slice(0, 50).map((n) => ({ titulo: n.label, tipo: n.type })));
     }
     case "get_journal": {
+      if (!externalSafe(await getSetting<string>(db, "privacy.journal", "private"))) return "El diario está restringido por la configuración de privacidad.";
       const e = await getJournal(db, String(a.date));
       return e ? j({ fecha: e.date, escrito_por_usuario: e.content.slice(0, 4000) }) : "Sin entrada ese día.";
     }
   }
   return "herramienta desconocida";
+}
+
+/** `doc:` refs whose privacy level forbids sending them to the current provider class. */
+async function blockedDocRefs(db: Db, externalSafe: (privacy: string) => boolean): Promise<Set<string>> {
+  const rows = await db.query<{ id: string; privacy: string }>("SELECT id, privacy FROM documents WHERE privacy IN ('excluded','local_only','confidential')");
+  return new Set(rows.filter((r) => !externalSafe(r.privacy)).map((r) => `doc:${r.id}`));
 }
 
 /** Small, always-useful personal context: date, open tasks, today's agenda, active memories. */

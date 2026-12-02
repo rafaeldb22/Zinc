@@ -25,8 +25,20 @@ struct Target {
     headers: Vec<(&'static str, String)>,
 }
 
-fn is_local(base: &str) -> bool {
-    base.starts_with("http://localhost:") || base.starts_with("http://127.0.0.1:")
+/// Parses the Ollama base URL strictly: http, loopback host, explicit port, no credentials or path.
+fn local_base(base: &str) -> Result<String, String> {
+    let u = reqwest::Url::parse(base).map_err(|_| "URL de Ollama inválida".to_string())?;
+    let host = match u.host() {
+        Some(url::Host::Domain(d)) if d.eq_ignore_ascii_case("localhost") => "localhost".to_string(),
+        Some(url::Host::Ipv4(ip)) if ip.is_loopback() => ip.to_string(),
+        Some(url::Host::Ipv6(ip)) if ip.is_loopback() => format!("[{ip}]"),
+        _ => return Err("Ollama solo puede apuntar a localhost".into()),
+    };
+    let port = u.port().ok_or("la URL de Ollama necesita un puerto explícito")?;
+    if u.scheme() != "http" || !u.username().is_empty() || u.password().is_some() || u.query().is_some() || u.fragment().is_some() || !matches!(u.path(), "" | "/") {
+        return Err("Ollama solo puede apuntar a localhost".into());
+    }
+    Ok(format!("http://{host}:{port}"))
 }
 
 fn target(req: &AiRequest) -> Result<Target, String> {
@@ -51,11 +63,8 @@ fn target(req: &AiRequest) -> Result<Target, String> {
         },
         // Local providers only: refusing remote hosts keeps "modo privado" honest.
         "ollama" => {
-            let base = req.base_url.clone().unwrap_or_else(|| "http://localhost:11434".into());
-            if !is_local(&base) {
-                return Err("Ollama solo puede apuntar a localhost".into());
-            }
-            Target { url: format!("{}{}", base.trim_end_matches('/'), req.path), headers: vec![] }
+            let base = local_base(req.base_url.as_deref().unwrap_or("http://localhost:11434"))?;
+            Target { url: format!("{}{}", base, req.path), headers: vec![] }
         }
         _ => return Err("proveedor desconocido".into()),
     })
@@ -137,5 +146,13 @@ mod tests {
         assert!(target(&req("ollama", "/api/tags", Some("https://evil.example"))).is_err());
         assert_eq!(target(&req("ollama", "/api/tags", None)).unwrap().url, "http://localhost:11434/api/tags");
         assert!(target(&req("nope", "/x", None)).is_err());
+        assert!(target(&req("ollama", "/api/tags", Some("http://localhost:11434@evil.example"))).is_err());
+        assert!(target(&req("ollama", "/api/tags", Some("http://localhost.evil.example:80"))).is_err());
+        assert!(target(&req("ollama", "/api/tags", Some("http://user:pw@127.0.0.1:11434"))).is_err());
+        assert!(target(&req("ollama", "/api/tags", Some("http://127.0.0.1"))).is_err());
+        assert_eq!(target(&req("ollama", "/api/tags", Some("http://127.0.0.1:8080/"))).unwrap().url, "http://127.0.0.1:8080/api/tags");
+        assert!(crate::files::check_public_url("http://192.168.1.1/x").is_err());
+        assert!(crate::files::check_public_url("http://[::1]:80/").is_err());
+        assert!(crate::files::check_public_url("https://example.com/a").is_ok());
     }
 }
