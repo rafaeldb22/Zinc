@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { Plug, FolderOpen, RefreshCw, Trash2, CalendarDays, Mail, HardDrive, GitBranch, Check, Unlink, Link2, Info } from "lucide-react";
+import { Plug, FolderOpen, RefreshCw, Trash2, Mail, HardDrive, GitBranch, Check, Unlink, Link2, Info } from "lucide-react";
 import { app } from "../../app";
-import { listIntegrations, saveIntegration, removeIntegration, syncHistory, scan, importItems, syncIntegration, syncIcsUrl, unlinkItem, relinkItem, type ConnectorKind, type Integration, type FolderConfig, type ScanItem } from "../../integrations/connectors";
+import { listIntegrations, saveIntegration, removeIntegration, syncHistory, scan, importItems, syncIntegration, unlinkItem, relinkItem, type ConnectorKind, type Integration, type FolderConfig, type ScanItem } from "../../integrations/connectors";
 import { makeEnricher } from "../../ai/enrich";
 import { getSetting } from "../../core/services/settings";
 import { useData } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
 import { Badge, Button, confirmDialog, Field, Header, Input, Modal, Toggle, fmtDate, relTime } from "../kit";
 
-const KIND_LABEL: Record<ConnectorKind, string> = { oganesson: "Oganesson", local_folder: "Carpeta local", obsidian: "Bóveda de Obsidian", ics_url: "Calendario ICS (URL)", github: "GitHub" };
+const KIND_LABEL: Record<ConnectorKind, string> = { local_folder: "Carpeta local", obsidian: "Bóveda de Obsidian", github: "GitHub" };
 const STATE_LABEL = { new: "Nuevo", changed: "Modificado", unchanged: "Sin cambios", unlinked: "Desvinculado" } as const;
 
 async function enricher() { return makeEnricher(app.db, app.platform, { ai: await getSetting(app.db, "ai.autoEnrich", false) }); }
@@ -27,16 +27,13 @@ export default function Integrations() {
         <section>
           <h2 className="text-xs text-muted mb-2">Añadir</h2>
           <div className="grid grid-cols-2 gap-2">
-            <AddCard icon={Plug} title="Oganesson" desc="Importa las notas que exportes desde Oganesson a una carpeta de intercambio (con manifiesto zinc-manifest.json o archivos sueltos). No accede a su base de datos." onClick={() => setAdding("oganesson")} />
             <AddCard icon={FolderOpen} title="Carpeta local" desc="Vigila una carpeta y detecta archivos nuevos o modificados." onClick={() => setAdding("local_folder")} />
             <AddCard icon={FolderOpen} title="Obsidian" desc="Importa los Markdown de una bóveda; los [[enlaces]] y #etiquetas se convierten en relaciones." onClick={() => setAdding("obsidian")} />
-            <AddCard icon={CalendarDays} title="Calendario por URL (ICS)" desc="Suscripción de solo lectura, p. ej. la «dirección secreta en formato iCal» de Google Calendar." onClick={() => setAdding("ics_url")} />
           </div>
         </section>
         <section>
           <h2 className="text-xs text-muted mb-2">Requieren configuración adicional</h2>
           <div className="grid grid-cols-2 gap-2">
-            <Blocked icon={CalendarDays} title="Google Calendar (API)" desc="Necesita un cliente OAuth propio de Google Cloud. Mientras tanto, usa la suscripción ICS de solo lectura." />
             <Blocked icon={Mail} title="Gmail" desc="Necesita OAuth y una selección explícita de etiquetas o remitentes: Zinc nunca indexará el buzón completo." />
             <Blocked icon={HardDrive} title="Google Drive" desc="Necesita OAuth. Alternativa disponible: sincroniza Drive para escritorio y conecta esa carpeta como «Carpeta local»." />
             <Blocked icon={GitBranch} title="GitHub" desc="Disponible por proyecto (pestaña GitHub) para repositorios públicos. Los privados necesitan un token (pendiente)." />
@@ -69,34 +66,27 @@ function Blocked({ icon: Icon, title, desc }: { icon: typeof Plug; title: string
 function AddModal({ kind, onClose }: { kind: ConnectorKind; onClose: () => void }) {
   const toast = useUi((s) => s.toast);
   const [name, setName] = useState(KIND_LABEL[kind]);
-  const [cfg, setCfg] = useState<FolderConfig>({ root: "", recursive: true, autoImport: kind === "obsidian", folder: kind === "oganesson" ? "Oganesson" : kind === "obsidian" ? "Obsidian" : "" });
-  const [url, setUrl] = useState("");
-  const isIcs = kind === "ics_url";
+  const [cfg, setCfg] = useState<FolderConfig>({ root: "", recursive: true, autoImport: kind === "obsidian", folder: kind === "obsidian" ? "Obsidian" : "" });
   const save = async () => {
     try {
-      const id = await saveIntegration(app.db, kind, name.trim() || KIND_LABEL[kind], isIcs ? { url: url.trim() } : cfg);
+      const id = await saveIntegration(app.db, kind, name.trim() || KIND_LABEL[kind], cfg);
       const [integ] = (await listIntegrations(app.db)).filter((i) => i.id === id);
       onClose();
-      if (integ && isIcs) { const r = await syncIcsUrl(app.db, app.platform, integ); toast(`Calendario sincronizado: ${r.added} eventos`, "success"); }
-      else if (integ) { const r = await syncIntegration(app.db, app.platform, integ, await enricher()); toast(`${r.added} importados${r.pendingReview ? `, ${r.pendingReview} pendientes de revisión` : ""}`, "success"); }
+      if (integ) { const r = await syncIntegration(app.db, app.platform, integ, await enricher()); toast(`${r.added} importados${r.pendingReview ? `, ${r.pendingReview} pendientes de revisión` : ""}`, "success"); }
     } catch (e) { reportError(e); }
   };
   return (
-    <Modal open title={`Conectar ${KIND_LABEL[kind]}`} onClose={onClose} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isIcs ? !/^https:\/\//.test(url.trim()) : !cfg.root} onClick={() => void save()}>Conectar</Button></>}>
+    <Modal open title={`Conectar ${KIND_LABEL[kind]}`} onClose={onClose} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!cfg.root} onClick={() => void save()}>Conectar</Button></>}>
       <div className="space-y-3">
         <Field label="Nombre"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        {isIcs ? (
-          <Field label="URL del calendario (https)" hint="La URL se guarda en la base de datos local. Trátala como una contraseña: quien la tenga puede leer el calendario.">
-            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/basic.ics" />
-          </Field>
-        ) : (<>
-          <Field label="Carpeta" hint={kind === "oganesson" ? "La carpeta donde exportas desde Oganesson. Ver OGANESSON_INTEGRATION.md para el formato del manifiesto." : undefined}>
+        <>
+          <Field label="Carpeta">
             <div className="flex gap-2"><Input readOnly value={cfg.root} placeholder="Ninguna carpeta seleccionada" /><Button icon={FolderOpen} onClick={() => void app.platform.pickFolder().then((d) => d && setCfg({ ...cfg, root: d })).catch(reportError)}>Elegir…</Button></div>
           </Field>
           <Toggle checked={cfg.recursive} onChange={(v) => setCfg({ ...cfg, recursive: v })} label="Incluir subcarpetas" />
           <Toggle checked={cfg.autoImport} onChange={(v) => setCfg({ ...cfg, autoImport: v })} label="Importar automáticamente los archivos nuevos (si no, quedan pendientes de revisión)" />
           <Field label="Carpeta de destino en Zinc"><Input value={cfg.folder} onChange={(e) => setCfg({ ...cfg, folder: e.target.value })} /></Field>
-        </>)}
+        </>
       </div>
     </Modal>
   );
@@ -108,18 +98,16 @@ function IntegrationCard({ integ }: { integ: Integration }) {
   const [review, setReview] = useState<ScanItem[] | null>(null);
   const [showLog, setShowLog] = useState(false);
   const log = useData(() => (showLog ? syncHistory(app.db, integ.id) : Promise.resolve([])), ["integrations"], [showLog, integ.id]);
-  const cfg = JSON.parse(integ.config) as Partial<FolderConfig> & { url?: string };
-  const isIcs = integ.kind === "ics_url";
+  const cfg = JSON.parse(integ.config) as Partial<FolderConfig>;
   const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { reportError(e); } finally { setBusy(false); } };
   const sync = () => run(async () => {
-    if (isIcs) { const r = await syncIcsUrl(app.db, app.platform, integ); toast(`${r.added} nuevos, ${r.updated} actualizados`, "success"); return; }
     const r = await syncIntegration(app.db, app.platform, integ, await enricher());
-    toast(`${r.added} importados, ${r.updated} actualizados${r.pendingReview ? `, ${r.pendingReview} pendientes de revisión` : ""}${r.manifestErrors.length ? ` · ${r.manifestErrors.length} avisos del manifiesto` : ""}`, r.manifestErrors.length ? "info" : "success");
+    toast(`${r.added} importados, ${r.updated} actualizados${r.pendingReview ? `, ${r.pendingReview} pendientes de revisión` : ""}${r.scanErrors.length ? ` · ${r.scanErrors.length} avisos` : ""}`, r.scanErrors.length ? "info" : "success");
   });
   const openReview = () => run(async () => { const r = await scan(app.db, app.platform, integ); setReview(r.items); if (r.errors.length) toast(r.errors.slice(0, 3).join(" · "), "error"); });
   const remove = async () => {
     if (!(await confirmDialog(`¿Desconectar «${integ.name}»?`, { confirmText: "Desconectar", danger: false, detail: "Los archivos originales no se tocan. A continuación puedes elegir si conservar los documentos ya importados." }))) return;
-    const purge = await confirmDialog("¿Eliminar también de Zinc los documentos y eventos importados desde esta fuente?", { confirmText: "Eliminar importados", detail: "Si cancelas, se conservan como documentos normales." });
+    const purge = await confirmDialog("¿Eliminar también de Zinc los documentos importados desde esta fuente?", { confirmText: "Eliminar importados", detail: "Si cancelas, se conservan como documentos normales." });
     await run(async () => { await removeIntegration(app.db, app.platform, integ.id, purge); if (cfg.root) await app.platform.revokeFolder(cfg.root).catch(() => {}); toast("Integración desconectada", "success"); });
   };
   return (
@@ -128,12 +116,12 @@ function IntegrationCard({ integ }: { integ: Integration }) {
         <span className="font-medium">{integ.name}</span><Badge>{KIND_LABEL[integ.kind]}</Badge>
         {integ.last_error ? <Badge tone="danger" title={integ.last_error}>Error</Badge> : integ.last_sync_at ? <Badge tone="ok">Sincronizada</Badge> : null}
         <div className="ml-auto flex gap-1.5">
-          {!isIcs && <Button size="sm" disabled={busy} onClick={() => void openReview()}>Revisar</Button>}
+          <Button size="sm" disabled={busy} onClick={() => void openReview()}>Revisar</Button>
           <Button size="sm" icon={RefreshCw} disabled={busy} onClick={() => void sync()}>{busy ? "Sincronizando…" : "Sincronizar"}</Button>
           <Button size="sm" variant="ghost" icon={Trash2} onClick={() => void remove()}>Desconectar</Button>
         </div>
       </div>
-      <p className="text-[11px] text-faint mt-1 truncate">{isIcs ? "URL privada configurada" : cfg.root}{integ.last_sync_at ? ` · última sincronización ${relTime(integ.last_sync_at)}` : ""}</p>
+      <p className="text-[11px] text-faint mt-1 truncate">{cfg.root}{integ.last_sync_at ? ` · última sincronización ${relTime(integ.last_sync_at)}` : ""}</p>
       {integ.last_error && <p className="text-xs text-danger mt-1">{integ.last_error}</p>}
       <button type="button" className="text-[11px] text-accent hover:underline mt-1" onClick={() => setShowLog(!showLog)}>{showLog ? "Ocultar historial" : "Ver historial"}</button>
       {showLog && (

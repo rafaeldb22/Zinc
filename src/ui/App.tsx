@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { boot } from "../app";
-import { Sidebar, TopBar, RightPanelHost, CommandPalette, QuickCapture, GlobalHotkeys } from "./shell";
+import { Sidebar, RightPanelHost, CommandPalette, QuickCapture, GlobalHotkeys } from "./shell";
+import { TitleBar } from "./titlebar";
+import Terminal from "./views/Terminal";
 import { Toaster, Button } from "./kit";
 import { useUi, type View } from "./store";
 import { listenForDrops } from "./importer";
 
-const views: Record<View, React.LazyExoticComponent<React.ComponentType>> = {
+const views: Record<Exclude<View, "terminal">, React.LazyExoticComponent<React.ComponentType>> = {
   home: lazy(() => import("./views/Home")),
   inbox: lazy(() => import("./views/Inbox")),
   brain: lazy(() => import("./views/Brain")),
@@ -16,7 +18,6 @@ const views: Record<View, React.LazyExoticComponent<React.ComponentType>> = {
   tasks: lazy(() => import("./views/Tasks")),
   projects: lazy(() => import("./views/Projects")),
   goals: lazy(() => import("./views/Goals")),
-  journal: lazy(() => import("./views/Journal")),
   assistant: lazy(() => import("./views/Assistant")),
   automations: lazy(() => import("./views/Automations")),
   integrations: lazy(() => import("./views/Integrations")),
@@ -37,7 +38,7 @@ export function App() {
     return () => off?.();
   }, [state]);
 
-  if (state === "loading") return <div className="h-full grid place-items-center text-muted">Abriendo Zinc…</div>;
+  if (state === "loading") return <div className="h-full flex flex-col"><TitleBar /><div className="flex-1 grid place-items-center text-muted z-fade">Abriendo Zinc…</div></div>;
   if (typeof state === "object") return (
     <div className="h-full grid place-items-center p-8">
       <div className="max-w-lg space-y-3">
@@ -48,19 +49,21 @@ export function App() {
       </div>
     </div>
   );
-  if (state === "onboarding") return <Suspense fallback={null}><Onboarding onDone={() => setState("ready")} /><Toaster /></Suspense>;
-  const V = views[view];
+  if (state === "onboarding") return <div className="h-full flex flex-col"><TitleBar /><Suspense fallback={null}><div className="flex-1 min-h-0 overflow-auto"><Onboarding onDone={() => setState("ready")} /></div><Toaster /></Suspense></div>;
+  const V = view === "terminal" ? null : views[view];
   return (
-    <div className="h-full flex">
-      <GlobalHotkeys />
-      <Sidebar />
-      <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar />
-        <div className="flex-1 min-h-0 flex">
+    <div className="h-full flex flex-col">
+      <TitleBar />
+      <div className="flex-1 min-h-0 flex">
+        <GlobalHotkeys />
+        <Sidebar />
+        <div className="flex-1 min-h-0 min-w-0 flex">
           <main className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <Suspense fallback={<div className="p-6 text-muted">Cargando…</div>}><V /></Suspense>
+            {/* The terminal stays mounted so its sessions survive switching views. */}
+            <Terminal active={view === "terminal"} />
+            {V && <div key={view} className="z-view flex-1 min-h-0 flex flex-col"><Suspense fallback={<div className="p-6 text-muted">Cargando…</div>}><V /></Suspense></div>}
           </main>
-          <RightPanelHost />
+          {view !== "terminal" && <RightPanelHost />}
         </div>
       </div>
       <CommandPalette />

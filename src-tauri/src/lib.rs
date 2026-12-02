@@ -2,7 +2,10 @@ mod access;
 mod ai;
 mod db;
 mod files;
+mod pty;
 mod secrets;
+mod sync;
+mod vault;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -33,14 +36,23 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let paths = files::resolve(app.handle())?;
             let conn = db::open(&paths.db())?;
             let config_dir = app.path().app_config_dir()?;
             app.manage(access::Access::load(&config_dir, &paths.data_dir));
             app.manage(db::Db(Mutex::new(Some(conn))));
+            let vault_dir = paths.vault();
             app.manage(paths);
             app.manage(Resident(AtomicBool::new(false)));
+            app.manage(pty::Ptys::default());
+            app.manage(sync::Sync::default());
+            app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
+            if let Err(e) = sync::start(app.handle()) {
+                eprintln!("sincronización desactivada: {e}");
+            }
 
             let open = MenuItem::with_id(app, "open", "Abrir Zinc", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
@@ -69,6 +81,16 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_resident,
+            vault::vault_dir,
+            vault::vault_list,
+            vault::vault_read,
+            vault::vault_write,
+            vault::vault_delete,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            sync::sync_api,
             access::pick_files,
             access::pick_folder,
             access::pick_save,
@@ -100,6 +122,12 @@ pub fn run() {
             files::backup_list,
             files::backup_delete,
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar Zinc");
+        .build(tauri::generate_context!())
+        .expect("error al iniciar Zinc")
+        .run(|app, e| {
+            if let tauri::RunEvent::Exit = e {
+                app.state::<sync::Sync>().stop();
+                app.state::<pty::Ptys>().kill_all();
+            }
+        });
 }

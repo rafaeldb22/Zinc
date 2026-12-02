@@ -2,8 +2,8 @@
 import { create } from "zustand";
 
 export type View =
-  | "home" | "inbox" | "brain" | "graph" | "library" | "notes" | "calendar" | "tasks" | "projects"
-  | "goals" | "journal" | "assistant" | "automations" | "integrations" | "stats" | "settings";
+  | "terminal" | "home" | "inbox" | "brain" | "graph" | "library" | "notes" | "calendar" | "tasks" | "projects"
+  | "goals" | "assistant" | "automations" | "integrations" | "stats" | "settings";
 export interface Route { view: View; id?: string; arg?: string }
 
 export interface Toast { id: number; text: string; level: "info" | "error" | "success" }
@@ -37,7 +37,7 @@ const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.str
 let toastSeq = 0;
 
 export const useUi = create<UiState>((set, get) => ({
-  route: { view: "home" },
+  route: { view: "terminal" },
   back: [],
   forward: [],
   tabs: load<string[]>("zinc.tabs", []),
@@ -94,8 +94,7 @@ export function openRef(r: string) {
     case "task": return go({ view: "tasks", id });
     case "project": return go({ view: "projects", id });
     case "goal": return go({ view: "goals", id });
-    case "event": return go({ view: "calendar", id });
-    case "journal": return go({ view: "journal", id });
+    case "event": return go({ view: "calendar" });
     case "entity": case "tag": case "missing": return go({ view: "graph", id: r });
     case "automation": return go({ view: "automations", id });
     case "integration": return go({ view: "integrations", id });

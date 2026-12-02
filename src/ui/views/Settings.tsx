@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X } from "lucide-react";
+import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check } from "lucide-react";
+import { getVersion } from "@tauri-apps/api/app";
+import { addDevice, configureSync, isDeviceId, removeDevice, syncStatus } from "../../core/sync";
 import { app } from "../../app";
 import { loadAiConfig, loadBudget, loadPricing } from "../../ai/client";
 import { makeProvider } from "../../ai/providers";
 import { DEFAULT_BUDGET, MODE_LABEL, PROVIDER_NAME, TASK_LABEL, type AiConfig, type AiMode, type AiTask, type BudgetConfig, type Pricing, type ProviderId } from "../../ai/types";
 import { getSetting, setSetting, resetSettings } from "../../core/services/settings";
-import { createBackup, verifyBackup, restoreBackup, exportJson, exportMarkdown, exportTasksCsv, exportCalendarIcs } from "../../core/backup";
+import { createBackup, verifyBackup, restoreBackup, exportJson, exportMarkdown, exportTasksCsv } from "../../core/backup";
 import { SCHEMA_VERSION } from "../../core/db/migrations";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
@@ -14,9 +16,9 @@ import { currentTheme, setTheme, type ThemePref } from "../theme";
 import { PRIVACY_LABEL } from "./Notes";
 import type { Privacy } from "../../core/services/documents";
 
-type Tab = "general" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "about";
+type Tab = "general" | "sync" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "about";
 const TABS: { id: Tab; label: string; icon: typeof Cog }[] = [
-  { id: "general", label: "General", icon: Cog }, { id: "ai", label: "Inteligencia artificial", icon: Cpu }, { id: "budget", label: "Presupuestos y uso", icon: Wallet },
+  { id: "general", label: "General", icon: Cog }, { id: "sync", label: "Sincronización", icon: Wifi }, { id: "ai", label: "IA por API (opcional)", icon: Cpu }, { id: "budget", label: "Presupuestos y uso", icon: Wallet },
   { id: "privacy", label: "Privacidad", icon: Shield }, { id: "data", label: "Datos y copias", icon: HardDrive }, { id: "shortcuts", label: "Atajos de teclado", icon: Keyboard }, { id: "about", label: "Acerca de", icon: Info },
 ];
 
@@ -37,6 +39,7 @@ export default function Settings() {
         <Header title={TABS.find((t) => t.id === tab)!.label} />
         <div className="flex-1 overflow-auto"><div className="max-w-3xl p-5 space-y-6">
           {tab === "general" && <General />}
+          {tab === "sync" && <SyncSettings />}
           {tab === "ai" && <AiSettings />}
           {tab === "budget" && <Budget />}
           {tab === "privacy" && <Privacy />}
@@ -255,12 +258,10 @@ function Budget() {
 
 function Privacy() {
   const cfg = useData(() => loadAiConfig(app.db), ["settings"]);
-  const [journal, setJournal] = useSetting<Privacy>("privacy.journal", "private");
   const [defPrivacy, setDefPrivacy] = useSetting<Privacy>("privacy.defaultDocument", "private");
   return (
     <>
       <Group title="Niveles de privacidad" desc="Cada documento tiene un nivel. Excluido: nunca llega a ningún modelo. Solo local: únicamente Ollama. Confidencial: solo local salvo que lo permitas abajo.">
-        <Field label="Privacidad del diario"><Select value={journal} onChange={(e) => setJournal(e.target.value as Privacy)} className="w-64">{Object.entries(PRIVACY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
         <Field label="Privacidad por defecto de nuevas notas"><Select value={defPrivacy} onChange={(e) => setDefPrivacy(e.target.value as Privacy)} className="w-64">{Object.entries(PRIVACY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
         {cfg.data && <Toggle checked={cfg.data.allowConfidentialExternal} onChange={(v) => void setSetting(app.db, "ai.config", { ...cfg.data!, allowConfidentialExternal: v }).catch(reportError)} label="Permitir enviar documentos confidenciales a proveedores externos" />}
       </Group>
@@ -326,7 +327,6 @@ function Data() {
           <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-export.json", "json", () => exportJson(app.db))}>Todo (JSON)</Button>
           <Button icon={Download} disabled={busy} onClick={() => void run(async () => { const dir = await app.platform.pickFolder(); if (!dir) return; const n = await exportMarkdown(app.db, app.platform, dir); toast(`${n} notas exportadas en Markdown`, "success"); })}>Notas (Markdown)</Button>
           <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-tareas.csv", "csv", () => exportTasksCsv(app.db))}>Tareas (CSV)</Button>
-          <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-calendario.ics", "ics", () => exportCalendarIcs(app.db))}>Calendario (ICS)</Button>
         </div>
       </Group>
       <Group title="Restablecer">
@@ -339,7 +339,7 @@ function Data() {
 const SHORTCUTS: [string, string][] = [
   ["Ctrl+K / Ctrl+P", "Buscar y paleta de comandos"], ["Ctrl+Mayús+N", "Captura rápida"], ["Ctrl+N", "Nueva nota"], ["Ctrl+B", "Plegar barra lateral"],
   ["Ctrl+.", "Panel contextual"], ["Alt+← / Alt+→", "Atrás / adelante"], ["Ctrl+1…9", "Ir a una sección"], ["Ctrl+S", "Guardar nota"],
-  ["Ctrl+E", "Alternar edición / vista previa"], ["Ctrl+clic en [[enlace]]", "Abrir nota enlazada"], ["Intro (asistente)", "Enviar mensaje"],
+  ["Ctrl+E", "Alternar edición / vista previa"], ["Ctrl+clic en [[enlace]]", "Abrir nota enlazada"], ["Ctrl+C / Ctrl+V (terminal)", "Copiar selección / pegar"],
 ];
 function Shortcuts() {
   return <table className="text-[13px]"><tbody>{SHORTCUTS.map(([k, v]) => <tr key={k}><td className="pr-6 py-1"><kbd className="rounded-[3px] border border-line bg-surface px-1.5 text-xs font-mono">{k}</kbd></td><td className="text-muted">{v}</td></tr>)}</tbody></table>;
@@ -347,11 +347,89 @@ function Shortcuts() {
 
 function About() {
   const info = useData(() => app.platform.dataInfo(), []);
+  const version = useData(() => getVersion(), []);
   return (
     <div className="text-[13px] space-y-2">
-      <p><span className="font-semibold">Zinc</span> 0.1.0 · sistema operativo personal y segundo cerebro local.</p>
+      <p><span className="font-semibold">Zinc</span> {version.data} · segundo cerebro local con terminal de IA. Las actualizaciones se comprueban solas al abrir la app.</p>
       <p className="text-muted text-xs">Esquema de base de datos v{SCHEMA_VERSION} · datos en {info.data?.dataDir}</p>
       <p className="text-muted text-xs">Local primero: todos los datos viven en este equipo. Las integraciones externas son opcionales y requieren tu autorización.</p>
     </div>
+  );
+}
+
+function SyncSettings() {
+  const toast = useUi((s) => s.toast);
+  const vault = useData(() => app.platform.vaultDir(), []);
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof syncStatus>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!vault.data) return;
+    let stop = false;
+    const refresh = () => syncStatus().then((s) => { if (!stop) { setStatus(s); setError(null); } }, (e) => !stop && setError(String(e)));
+    void configureSync(vault.data).then(refresh, (e) => setError(String(e)));
+    const t = setInterval(refresh, 4000);
+    return () => { stop = true; clearInterval(t); };
+  }, [vault.data]);
+  const add = async (devId: string, devName: string) => {
+    try { await addDevice(vault.data!, devId, devName); setId(""); setName(""); toast("Dispositivo añadido. Añade también este equipo en el otro dispositivo.", "success"); setStatus(await syncStatus()); }
+    catch (e) { reportError(e); }
+  };
+  if (error) return (
+    <Group title="La sincronización no está disponible" desc="Zinc usa Syncthing, incluido en el instalador, para sincronizar la bóveda por tu red local.">
+      <p className="text-xs text-danger whitespace-pre-wrap">{error}</p>
+    </Group>
+  );
+  if (!status) return <p className="text-xs text-muted">Iniciando la sincronización…</p>;
+  return (
+    <>
+      <Group title="Este dispositivo" desc="Tu bóveda (notas, tareas, proyectos y objetivos) se sincroniza sola con los dispositivos emparejados que estén en la misma red wifi, como SyncTrayzor. Sin servidores ni Internet.">
+        <div className="flex items-center gap-2">
+          <code className="text-[12px] bg-surface-2 rounded-md px-2 py-1 select-all">{status.myId}</code>
+          <Button size="sm" icon={copied ? Check : Copy} onClick={() => { void navigator.clipboard.writeText(status.myId); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copiado" : "Copiar ID"}</Button>
+        </div>
+        <p className="text-xs text-muted">
+          Estado de la bóveda: {status.state === "idle" ? "al día" : status.state === "syncing" ? `sincronizando (${status.needFiles} archivos pendientes)` : status.state === "scanning" ? "buscando cambios" : status.state}
+        </p>
+      </Group>
+      {status.pending.length > 0 && (
+        <Group title="Quieren conectarse" desc="Estos dispositivos de tu red han pedido sincronizar con este equipo.">
+          {status.pending.map((p) => (
+            <div key={p.id} className="z-fade flex items-center gap-2 rounded-md border border-accent/40 p-2">
+              <Wifi size={14} className="text-accent" aria-hidden />
+              <span className="flex-1 text-[13px]">{p.name || "Dispositivo"} <span className="text-[11px] text-faint">{p.id.slice(0, 15)}… · {p.address}</span></span>
+              <Button size="sm" variant="primary" onClick={() => void add(p.id, p.name)}>Aceptar</Button>
+            </div>
+          ))}
+        </Group>
+      )}
+      <Group title="Dispositivos emparejados">
+        {!status.devices.length ? <p className="text-xs text-faint">Ninguno todavía. Abre Zinc en otro equipo de la misma red, copia su ID y añádelo aquí (y este en aquel).</p> : (
+          <ul className="space-y-1.5">
+            {status.devices.map((d) => (
+              <li key={d.id} className="flex items-center gap-2 rounded-md border border-line p-2">
+                <span className={cx("h-2 w-2 rounded-full", d.connected ? "bg-ok" : "bg-faint")} />
+                <span className="flex-1 text-[13px]">{d.name} <span className="text-[11px] text-faint">{d.connected ? `conectado · ${d.address}` : "sin conexión"}</span></span>
+                <Button size="sm" variant="ghost" icon={Trash2} onClick={async () => { if (await confirmDialog(`¿Dejar de sincronizar con «${d.name}»?`, { confirmText: "Quitar", detail: "Los archivos de ambos equipos se conservan." })) await removeDevice(vault.data!, d.id).then(async () => setStatus(await syncStatus())).catch(reportError); }}>Quitar</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex items-end gap-2 pt-1">
+          <Field label="ID del otro dispositivo" className="flex-1"><Input value={id} onChange={(e) => setId(e.target.value)} placeholder="XXXXXXX-XXXXXXX-…" /></Field>
+          <Field label="Nombre" className="w-44"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Portátil" /></Field>
+          <Button icon={Plus} disabled={!isDeviceId(id)} onClick={() => void add(id, name)}>Añadir</Button>
+        </div>
+      </Group>
+      <Group title="Seguridad">
+        <ul className="text-xs text-muted list-disc pl-5 space-y-1">
+          <li>Solo se sincronizan los dispositivos que tú emparejas; la conexión va cifrada de extremo a extremo (TLS de Syncthing).</li>
+          <li>Descubrimiento por Internet y servidores de retransmisión desactivados: solo red local.</li>
+          <li>Los archivos borrados o sobrescritos por otro dispositivo se guardan 14 días en <code>.stversions</code> dentro de la bóveda.</li>
+        </ul>
+      </Group>
+    </>
   );
 }

@@ -2,12 +2,18 @@
 import { createHash } from "node:crypto";
 import type { Platform } from "../src/core/platform";
 
-export function fakePlatform(files: Record<string, string> = {}): Platform & { stored: Map<string, string>; written: Map<string, string> } {
+export function fakePlatform(files: Record<string, string> = {}): Platform & { stored: Map<string, string>; written: Map<string, string>; vault: Map<string, string> } {
   const stored = new Map<string, string>();
   const written = new Map<string, string>();
+  const vault = new Map<string, string>();
   const no = () => Promise.reject(new Error("no disponible en pruebas"));
   return {
-    stored, written,
+    stored, written, vault,
+    vaultDir: async () => "/vault",
+    vaultList: async () => [...vault.keys()].map((rel) => ({ rel, mtime: 1, size: vault.get(rel)!.length })),
+    vaultRead: async (rel) => { const c = vault.get(rel); if (c === undefined) throw new Error("no existe"); return c; },
+    vaultWrite: async (rel, c) => { vault.set(rel, c); },
+    vaultDelete: async (rel) => { vault.delete(rel); },
     pickFiles: async () => [], pickFolder: async () => null, pickSave: async () => null, revokeFolder: async () => {},
     setResident: async () => {}, backupList: async () => [], backupDelete: no,
     async importFile(src) {

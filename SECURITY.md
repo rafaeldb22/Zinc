@@ -28,8 +28,8 @@ CSP estricta en `tauri.conf.json`; capacidades de Tauri mínimas (`capabilities/
 
 ## Lo que Zinc nunca hace
 
-- Modificar o borrar archivos originales de carpetas externas, de Oganesson o de bóvedas de Obsidian.
-- Acceder a la base de datos de Oganesson.
+- Modificar o borrar archivos originales de carpetas externas o de bóvedas de Obsidian importadas.
+- Sincronizar algo distinto de la bóveda, aceptar carpetas de otros dispositivos o salir de la red local (Syncthing: sin descubrimiento global ni relés, `autoAcceptFolders` desactivado, API solo en 127.0.0.1 con clave privada).
 - Indexar un buzón de correo completo.
 - Incluir credenciales en exportaciones, registros o conversaciones con modelos.
 - Activar facturación o llamadas de pago sin límites configurados por el usuario.

@@ -245,6 +245,14 @@ CREATE TABLE backups (
   // v2: assistant replies built from local-only context must never be replayed to external providers.
   `ALTER TABLE messages ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;
    UPDATE messages SET restricted = 1 WHERE role = 'assistant';`, // fail closed: provenance of older replies is unknown
+  // v3: the vault (.md files) is the source of truth; rows remember their file, and vault_files the last
+  // content hash Zinc wrote or read, so our own writes are not re-imported.
+  `ALTER TABLE documents ADD COLUMN path TEXT;
+   ALTER TABLE tasks ADD COLUMN path TEXT;
+   ALTER TABLE projects ADD COLUMN path TEXT;
+   ALTER TABLE goals ADD COLUMN path TEXT;
+   CREATE TABLE vault_files (path TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL, ref TEXT NOT NULL);
+   CREATE INDEX vault_files_ref ON vault_files(ref);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

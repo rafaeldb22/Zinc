@@ -15,7 +15,7 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" 
 export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ variant = "default", size = "md", icon: Icon, className, children, type = "button", ...p }, ref) {
   return (
     <button ref={ref} type={type} {...p}
-      className={cx("inline-flex items-center gap-1.5 rounded-z border select-none whitespace-nowrap transition-colors duration-100 disabled:opacity-45 disabled:pointer-events-none",
+      className={cx("z-press inline-flex items-center gap-1.5 rounded-z border select-none whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none",
         size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
         variant === "primary" && "bg-accent text-accent-fg border-transparent hover:brightness-110",
         variant === "default" && "bg-surface border-line hover:bg-surface-2",
@@ -31,7 +31,7 @@ export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ 
 export function IconButton({ icon: Icon, label, active, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} {...p}
-      className={cx("inline-flex h-7 w-7 items-center justify-center rounded-z text-muted hover:text-fg hover:bg-surface-2 disabled:opacity-40 transition-colors duration-100", active && "text-fg bg-surface-2", className)}>
+      className={cx("z-press inline-flex h-7 w-7 items-center justify-center rounded-z text-muted hover:text-fg hover:bg-surface-2 disabled:opacity-40", active && "text-fg bg-surface-2", className)}>
       <Icon size={15} strokeWidth={1.75} aria-hidden />
     </button>
   );
@@ -125,7 +125,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
     <dialog ref={ref} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}
       className={cx("m-auto rounded-z border border-line bg-surface text-fg p-0 backdrop:bg-black/50 shadow-xl", wide ? "w-[760px]" : "w-[480px]", "max-w-[94vw] max-h-[88vh]")}>
       {open && (
-        <div className="flex flex-col max-h-[88vh]">
+        <div className="z-pop flex flex-col max-h-[88vh]">
           <div className="flex items-center h-10 px-4 border-b border-line">
             <h2 className="text-[13px] font-semibold">{title}</h2>
             <IconButton icon={X} label="Cerrar" className="ml-auto" onClick={onClose} />
@@ -230,7 +230,7 @@ export function Toaster() {
     <div aria-live="polite" className="fixed bottom-8 right-4 z-50 flex flex-col gap-2 w-80">
       {toasts.map((t) => (
         <div key={t.id} role={t.level === "error" ? "alert" : "status"}
-          className={cx("flex items-start gap-2 rounded-z border bg-surface px-3 py-2 text-[13px] shadow-lg", t.level === "error" ? "border-danger/50" : t.level === "success" ? "border-ok/50" : "border-line")}>
+          className={cx("z-toast flex items-start gap-2 rounded-z border bg-surface px-3 py-2 text-[13px] shadow-lg", t.level === "error" ? "border-danger/50" : t.level === "success" ? "border-ok/50" : "border-line")}>
           <span className="flex-1 break-words">{t.text}</span>
           <IconButton icon={X} label="Cerrar" className="h-5 w-5 -mr-1" onClick={() => dismiss(t.id)} />
         </div>

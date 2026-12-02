@@ -3,45 +3,51 @@
 
 /* Design tokens. Every colour in the UI comes from here; components never hardcode hex values. */
 :root, [data-theme="dark"] {
-  --z-bg: #141416;
-  --z-sidebar: #1b1b1f;
-  --z-surface: #222226;
-  --z-surface-2: #2a2a2f;
-  --z-border: #303036;
-  --z-fg: #e8e8ec;
-  --z-muted: #92929d;
-  --z-faint: #63636c;
-  --z-accent: #8299b8;
-  --z-accent-fg: #101114;
-  --z-danger: #d07a7a;
-  --z-warn: #c9a96a;
-  --z-ok: #7fae8c;
-  --z-graph-bg: #1a1b1e;
-  --z-selection: rgba(130, 153, 184, 0.22);
+  /* Obsidian-like dark palette */
+  --z-bg: #1e1e1e;
+  --z-sidebar: #262626;
+  --z-titlebar: #202020;
+  --z-surface: #2a2a2a;
+  --z-surface-2: #363636;
+  --z-border: #363636;
+  --z-fg: #dadada;
+  --z-muted: #a3a3a3;
+  --z-faint: #6f6f6f;
+  --z-accent: #8a5cf5;
+  --z-accent-fg: #ffffff;
+  --z-danger: #fb464c;
+  --z-warn: #e0ac00;
+  --z-ok: #44cf6e;
+  --z-graph-bg: #1e1e1e;
+  --z-selection: rgba(138, 92, 245, 0.28);
+  --z-term-bg: #191919;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --z-bg: #f6f6f7;
-  --z-sidebar: #ececee;
+  --z-bg: #ffffff;
+  --z-sidebar: #f6f6f6;
+  --z-titlebar: #ececec;
   --z-surface: #ffffff;
-  --z-surface-2: #f1f1f3;
-  --z-border: #dcdce0;
-  --z-fg: #1d1d21;
-  --z-muted: #63636c;
-  --z-faint: #9a9aa3;
-  --z-accent: #4f6a8f;
+  --z-surface-2: #ececec;
+  --z-border: #e0e0e0;
+  --z-fg: #222222;
+  --z-muted: #5c5c5c;
+  --z-faint: #ababab;
+  --z-accent: #7b4fe6;
   --z-accent-fg: #ffffff;
-  --z-danger: #b24c4c;
-  --z-warn: #9a7a2f;
-  --z-ok: #3f7d52;
-  --z-graph-bg: #fafafa;
-  --z-selection: rgba(79, 106, 143, 0.16);
+  --z-danger: #e93147;
+  --z-warn: #c28a00;
+  --z-ok: #08b94e;
+  --z-graph-bg: #ffffff;
+  --z-selection: rgba(123, 79, 230, 0.18);
+  --z-term-bg: #fafafa;
   color-scheme: light;
 }
 
 @theme {
   --color-bg: var(--z-bg);
   --color-sidebar: var(--z-sidebar);
+  --color-titlebar: var(--z-titlebar);
   --color-surface: var(--z-surface);
   --color-surface-2: var(--z-surface-2);
   --color-line: var(--z-border);
@@ -53,9 +59,9 @@
   --color-danger: var(--z-danger);
   --color-warn: var(--z-warn);
   --color-ok: var(--z-ok);
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --radius-z: 4px;
+  --radius-z: 6px;
 }
 
 html, body, #root { height: 100%; }
@@ -74,6 +80,24 @@ body {
 :focus-visible { outline: 1.5px solid var(--z-accent); outline-offset: 1px; }
 button { cursor: default; }
 input, textarea, select { font: inherit; color: inherit; }
+
+/* Motion borrowed from Oganesson: same curves and durations everywhere. */
+:root { --z-ease: cubic-bezier(0.215, 0.61, 0.355, 1); --z-fast: 160ms; --z-medium: 280ms; --z-slow: 420ms; }
+/* Buttons shrink a little when pressed ("botón vivo"). */
+.z-press { transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color var(--z-fast), color var(--z-fast), border-color var(--z-fast); }
+.z-press:active { transform: scale(0.96); transition-duration: 90ms; }
+/* View change: fade through with a tiny zoom and rise. */
+@keyframes z-fade-through { from { opacity: 0; transform: scale(0.985) translateY(1.5%); } to { opacity: 1; transform: none; } }
+.z-view { animation: z-fade-through var(--z-medium) var(--z-ease) both; }
+@keyframes z-pop { from { opacity: 0; transform: scale(0.96) translateY(6px); } to { opacity: 1; transform: none; } }
+.z-pop { animation: z-pop var(--z-medium) var(--z-ease) both; }
+@keyframes z-fade { from { opacity: 0; } to { opacity: 1; } }
+.z-fade { animation: z-fade var(--z-fast) var(--z-ease) both; }
+@keyframes z-slide-up { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.z-toast { animation: z-slide-up var(--z-medium) var(--z-ease) both; }
+/* The title bar dims when the window loses focus, like native apps. */
+.z-titlebar { transition: opacity var(--z-fast) var(--z-ease); }
+.z-titlebar[data-blur] { opacity: 0.55; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
@@ -109,6 +133,10 @@ input, textarea, select { font: inherit; color: inherit; }
 .cm-cursor { border-left-color: var(--z-accent); }
 .cm-z-wikilink { color: var(--z-accent); }
 .cm-z-tag { color: var(--z-warn); }
+
+/* Terminal */
+.xterm { padding: 10px 0 0 12px; height: 100%; }
+.xterm-viewport { background: transparent !important; }
 
 /* Drop zones highlighted while a pointer drag hovers them */
 [data-drop][data-over] { outline: 1.5px dashed var(--z-accent); outline-offset: -2px; background: var(--z-selection); }

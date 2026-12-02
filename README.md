@@ -4,13 +4,36 @@
 
 Descarga el instalador, ejecútalo y sigue los pasos (se instala solo para tu usuario, sin permisos de administrador). Windows SmartScreen puede avisar porque el instalador aún no está firmado: pulsa «Más información» → «Ejecutar de todas formas».
 
-Sistema operativo personal y segundo cerebro para Windows 11. Aplicación de escritorio **local primero**, de un solo usuario y en español.
+Segundo cerebro para Windows con **una terminal de IA dentro**. Estética de Obsidian, en español y local primero.
 
-Notas en Markdown con `[[enlaces]]`, biblioteca de documentos (PDF, DOCX, texto, código, imágenes, audio), grafo de conocimiento interactivo, tareas, calendario, proyectos, objetivos, diario, bandeja de entrada, asistente de IA con fuentes citadas, automatizaciones locales e integraciones de solo lectura.
+![Terminal IA](docs/screenshots/terminal.png)
+
+- **Terminal IA**: una terminal real abierta en tu bóveda donde arrancas **Claude Code** o **Codex** con tu propia suscripción (sin claves de API). La IA guarda sola el conocimiento en notas y crea tareas, proyectos y objetivos, para no tener que releer conversaciones.
+- **Bóveda Markdown como Obsidian**: cada nota, tarea, proyecto y objetivo es un archivo `.md` con cabecera YAML. Puedes abrir la misma carpeta con Obsidian.
+- **Grafo de conocimiento** con `[[enlaces]]`, etiquetas y comunidades.
+- **Actividad**: un calendario que muestra lo que se hizo cada día.
+- **Sincronización por wifi** entre tus dispositivos con Syncthing incluido (directa, cifrada, sin servidores).
+- **Actualizaciones automáticas**: Zinc avisa cuando hay una versión nueva en GitHub y se actualiza con un clic.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/notas.png" alt="Nota"><br><sub><b>Notas en Markdown</b> — <code>[[enlaces]]</code> y <code>#etiquetas</code>; cada nota es un <code>.md</code> que también abre Obsidian.</sub></td>
+<td width="50%"><img src="docs/screenshots/grafo.png" alt="Grafo"><br><sub><b>Grafo de conocimiento</b> — las notas que crea la IA se enlazan solas.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/tareas.png" alt="Tareas"><br><sub><b>Tareas</b> — con estado, prioridad y fecha; la IA las crea desde la terminal.</sub></td>
+<td><img src="docs/screenshots/proyectos.png" alt="Proyectos"><br><sub><b>Proyectos</b> — progreso según sus tareas.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/actividad.png" alt="Actividad"><br><sub><b>Actividad</b> — qué se hizo cada día, sin releer conversaciones.</sub></td>
+<td><img src="docs/screenshots/sincronizacion.png" alt="Sincronización"><br><sub><b>Sincronización por wifi</b> — empareja dispositivos con su ID, como SyncTrayzor.</sub></td>
+</tr>
+</table>
 
 ## Requisitos
 
 - Windows 10/11 con WebView2 (incluido en Windows 11).
+- Para la terminal IA: [Claude Code](https://claude.com/claude-code) (`claude`) o Codex (`codex`) instalados.
 - Para desarrollar: Node.js ≥ 22 (las pruebas usan `node:sqlite`, probado con Node 26), Rust estable (MSVC) y Visual Studio Build Tools 2022 (C++).
 
 ## Comandos
@@ -24,9 +47,11 @@ cd src-tauri && cargo test   # pruebas del backend Rust
 npm run tauri build    # instalador NSIS en src-tauri/target/release/bundle/nsis/
 ```
 
+Antes de compilar, descarga Syncthing (no está en el repositorio) en `src-tauri/binaries/syncthing.exe`: `syncthing.exe` del zip `syncthing-windows-amd64` de https://github.com/syncthing/syncthing/releases (comprueba el SHA-256 con `sha256sum.txt.asc`). Para publicar actualizaciones, compila con `TAURI_SIGNING_PRIVATE_KEY` apuntando a la clave privada del actualizador (fuera del repo) y sube a la release el instalador como `Zinc_x64-setup.exe` y `latest.json`.
+
 ## Dónde están los datos
 
-Por defecto en `%APPDATA%\app.zinc.desktop\` (base de datos `zinc.db`, archivos importados en `files/`, copias en `backups/`). Se puede cambiar en Configuración → Datos y copias. Las claves API se guardan en el Administrador de credenciales de Windows, nunca en la base de datos ni en el repositorio.
+Por defecto en `%APPDATA%\app.zinc.desktop\`: la bóveda en `vault/` (la fuente de verdad), el índice `zinc.db`, archivos importados en `files/`, copias en `backups/` y la configuración de Syncthing en `syncthing/`. Se puede cambiar en Configuración → Datos y copias. Las claves API se guardan en el Administrador de credenciales de Windows, nunca en la base de datos ni en el repositorio.
 
 ## Documentación
 
@@ -36,7 +61,6 @@ Por defecto en `%APPDATA%\app.zinc.desktop\` (base de datos `zinc.db`, archivos 
 | [DATABASE.md](DATABASE.md) | Esquema SQLite y migraciones |
 | [AI_PROVIDERS.md](AI_PROVIDERS.md) | Proveedores, enrutador, modos, presupuesto, privacidad |
 | [SECURITY.md](SECURITY.md) | Modelo de amenazas y garantías |
-| [OGANESSON_INTEGRATION.md](OGANESSON_INTEGRATION.md) | Formato de intercambio con Oganesson |
 | [ROADMAP.md](ROADMAP.md) | Fases y pendientes |
 | [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) | Estado real, pruebas y bloqueos |
 | [CHANGELOG.md](CHANGELOG.md) | Cambios |

@@ -1,6 +1,6 @@
 [package]
 name = "zinc"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Zinc — AI Personal Operating System & Second Brain"
 
@@ -27,6 +27,13 @@ hex = "0.4"
 base64 = "0.22"
 url = "2"
 tokio = { version = "1", features = ["net"] }
+notify = "8"
+portable-pty = "0.9"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [profile.release]
 lto = true

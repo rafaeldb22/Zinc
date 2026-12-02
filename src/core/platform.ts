@@ -5,6 +5,7 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 export interface ImportedFile { sha256: string; size: number; stored: string; name: string; ext: string; mtime: number }
 export interface DirEntry { rel: string; abs: string; size: number; mtime: number }
 export interface BackupInfo { path: string; sha256: string; size: number; filesCopied: number }
+export interface VaultFile { rel: string; mtime: number; size: number }
 export interface AiHttpRequest { provider: string; method: "GET" | "POST"; path: string; body?: unknown; base_url?: string }
 
 export interface Platform {
@@ -38,6 +39,12 @@ export interface Platform {
   backupCreate(destDir: string | null, label: string): Promise<BackupInfo>;
   backupVerify(path: string): Promise<{ ok: boolean; result: string; schemaVersion: number; sha256: string }>;
   backupRestore(path: string, label: string): Promise<void>;
+  /** The Markdown vault (paths are relative, forward slashes, `.md` only). */
+  vaultDir(): Promise<string>;
+  vaultList(): Promise<VaultFile[]>;
+  vaultRead(rel: string): Promise<string>;
+  vaultWrite(rel: string, content: string): Promise<void>;
+  vaultDelete(rel: string): Promise<void>;
 }
 
 export const tauriPlatform: Platform = {
@@ -73,4 +80,9 @@ export const tauriPlatform: Platform = {
   backupCreate: (destDir, label) => invoke("backup_create", { destDir, label }),
   backupVerify: (path) => invoke("backup_verify", { path }),
   backupRestore: (path, label) => invoke("backup_restore", { path, label }),
+  vaultDir: () => invoke("vault_dir"),
+  vaultList: () => invoke("vault_list"),
+  vaultRead: (rel) => invoke("vault_read", { rel }),
+  vaultWrite: (rel, content) => invoke("vault_write", { rel, content }),
+  vaultDelete: (rel) => invoke("vault_delete", { rel }),
 };

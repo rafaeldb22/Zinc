@@ -2,7 +2,8 @@ import type { Db } from "../db/types";
 import { bus } from "../bus";
 import { ref } from "../refs";
 import { localDate, nowIso, uid } from "../util";
-import { audit } from "./audit";
+import { audit, type Actor } from "./audit";
+import { vaultRemove, vaultWrite } from "../vaultHook";
 import { indexItem, unindexItem } from "./search";
 
 export type ProjectKind = "academic" | "personal" | "software";
@@ -22,7 +23,7 @@ export async function getProject(db: Db, id: string) {
   return p;
 }
 
-export async function saveProject(db: Db, p: Partial<Project> & { name: string }): Promise<Project> {
+export async function saveProject(db: Db, p: Partial<Project> & { name: string }, actor: Actor = "user"): Promise<Project> {
   if (!p.name.trim()) throw new Error("El proyecto necesita un nombre");
   if (p.repo_url && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(p.repo_url)) throw new Error("URL de repositorio no válida (https://github.com/usuario/repo)");
   const now = nowIso();
@@ -36,19 +37,21 @@ export async function saveProject(db: Db, p: Partial<Project> & { name: string }
       p.start_date ?? null, p.due_date ?? null, now, now],
   );
   await indexItem(db, ref("project", id), "project", p.name, p.description ?? "");
-  await audit(db, p.id ? "project.update" : "project.create", ref("project", id));
+  await audit(db, p.id ? "project.update" : "project.create", ref("project", id), undefined, actor);
+  await vaultWrite(db, ref("project", id), actor);
   bus.emit("projects");
   return (await getProject(db, id))!;
 }
 
-export async function deleteProject(db: Db, id: string) {
+export async function deleteProject(db: Db, id: string, actor: Actor = "user") {
   const r = ref("project", id);
   await db.batch([
     { sql: "DELETE FROM relations WHERE src = ? OR dst = ?", params: [r, r] },
     { sql: "DELETE FROM projects WHERE id = ?", params: [id] },
   ]);
   await unindexItem(db, r);
-  await audit(db, "project.delete", r);
+  await audit(db, "project.delete", r, undefined, actor);
+  await vaultRemove(db, r, actor);
   bus.emit("projects");
 }
 

@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.2.0 · 2026-12-02
+
+### Añadido
+- **Terminal IA**: terminal real (ConPTY + xterm.js) abierta en la bóveda que lanza Claude Code o Codex con la suscripción del usuario; selector de herramienta y modelo.
+- **Bóveda Markdown** como fuente de verdad (como Obsidian): notas, tareas, proyectos y objetivos son archivos `.md` con cabecera YAML; SQLite pasa a ser un índice. Vigilante de archivos: lo que escribe la IA aparece al instante. `CLAUDE.md` y `AGENTS.md` en la bóveda enseñan a la IA a guardar conocimiento y crear tareas, proyectos y objetivos.
+- **Sincronización por wifi** con Syncthing incluido: solo red local, solo la bóveda, papelera de versiones de 14 días. Emparejado en Configuración → Sincronización.
+- **Actualizaciones automáticas** desde GitHub Releases con aviso y botón «Actualizar».
+- **Actividad**: el calendario muestra lo hecho cada día.
+- Estética de Obsidian, barra de título y animaciones de Oganesson, logo nuevo.
+
+### Quitado
+- Diario, integración con Oganesson, calendario como agenda y suscripciones ICS.
+
 ## 0.1.0 · sin publicar
 
 ### Añadido

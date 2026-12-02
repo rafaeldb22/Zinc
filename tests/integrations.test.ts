@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { freshDb } from "./nodeDb";
 import { fakePlatform } from "./fakePlatform";
-import { parseManifest, saveIntegration, getIntegration, scan, syncIntegration, importItems, unlinkItem, originOf, removeIntegration, isSafeRel } from "../src/integrations/connectors";
+import { saveIntegration, getIntegration, scan, syncIntegration, importItems, unlinkItem, originOf, removeIntegration } from "../src/integrations/connectors";
 import { listDocs } from "../src/core/services/documents";
-import { tagsOf } from "../src/core/services/tags";
 import { nextRun, ensureDefaultAutomations, listAutomations, updateAutomation, tick } from "../src/automations/engine";
 import { findTaskCandidates, morningSummary } from "../src/automations/handlers";
 import { createTask } from "../src/core/services/tasks";
@@ -13,65 +12,41 @@ import { exportJson, exportTasksCsv } from "../src/core/backup";
 import { createDoc } from "../src/core/services/documents";
 
 const ROOT = "C:/Intercambio";
-const manifest = (items: unknown[]) => JSON.stringify({ format: "zinc-exchange", version: 1, source: "oganesson", items });
 
-describe("OganessonConnector", () => {
-  it("validates untrusted manifests", () => {
-    const { manifest: m, errors } = parseManifest(manifest([
-      { id: "n1", path: "a.md", title: "A", tags: ["x", 3], open_uri: "notas://nota/n1" },
-      { id: "n2", path: "../../secreto.txt" },
-      { id: "n3", path: "C:/Windows/win.ini" },
-      { id: "n1", path: "dup.md" },
-      { id: "n4", path: "b.md", open_uri: "javascript:alert(1)" },
-    ]));
-    expect(m!.items.map((i) => i.id)).toEqual(["n1", "n4"]);
-    expect(m!.items[0]!.tags).toEqual(["x"]);
-    expect(m!.items[1]!.open_uri).toBeUndefined();
-    expect(errors).toHaveLength(3);
-    expect(parseManifest("{}").manifest).toBeNull();
-    expect(isSafeRel("a/../b")).toBe(false);
-  });
-
-  it("imports only authorized items, detects changes, avoids duplicates, keeps origin, supports unlink", async () => {
+describe("FolderConnector", () => {
+  it("imports, detects changes, avoids duplicates, keeps origin, supports unlink", async () => {
     const db = await freshDb();
     const files: Record<string, string> = {
-      [`${ROOT}/zinc-manifest.json`]: manifest([
-        { id: "n1", path: "prog/bucles.md", title: "Bucles en Python", folder: "Programación", tags: ["python"], open_uri: "notas://nota/n1" },
-        { id: "n2", path: "digital/puertas.md", title: "Puertas lógicas" },
-      ]),
       [`${ROOT}/prog/bucles.md`]: "for i in range(10)",
       [`${ROOT}/digital/puertas.md`]: "AND OR NOT",
-      [`${ROOT}/no-autorizado.md`]: "esto no está en el manifiesto",
     };
     const p = fakePlatform(files);
-    const id = await saveIntegration(db, "oganesson", "Oganesson", { root: ROOT, recursive: true, autoImport: true, folder: "" });
+    const id = await saveIntegration(db, "local_folder", "Apuntes", { root: ROOT, recursive: true, autoImport: true, folder: "Apuntes" });
     const integ = (await getIntegration(db, id))!;
     const r1 = await syncIntegration(db, p, integ);
     expect(r1).toMatchObject({ added: 2, errors: 0 });
     const docs = await listDocs(db);
-    expect(docs.map((d) => d.title).sort()).toEqual(["Bucles en Python", "Puertas lógicas"]);
-    const bucles = docs.find((d) => d.title === "Bucles en Python")!;
-    expect(bucles.folder).toBe("Programación");
-    expect(bucles.source).toBe("oganesson");
-    expect(bucles.source_ref).toBe("notas://nota/n1");
-    expect((await tagsOf(db, `doc:${bucles.id}`)).map((t) => t.name)).toEqual(["python"]);
-    expect((await originOf(db, bucles.id))!.external_id).toBe("n1");
+    expect(docs.map((d) => d.title).sort()).toEqual(["bucles", "puertas"]);
+    const bucles = docs.find((d) => d.title === "bucles")!;
+    expect(bucles.folder).toBe("Apuntes");
+    expect(bucles.source).toBe("local_folder");
+    expect((await originOf(db, bucles.id))!.external_id).toBe("prog/bucles.md");
 
     // Unchanged → skipped; changed → updated in place (same document id)
     expect(await syncIntegration(db, p, integ)).toMatchObject({ added: 0, updated: 0 });
     files[`${ROOT}/prog/bucles.md`] = "while True: pass";
     p.scanDir = async (root) => Object.keys(files).filter((k) => k.startsWith(root + "/")).map((abs) => ({ abs, rel: abs.slice(root.length + 1), size: 1, mtime: abs.endsWith("bucles.md") ? 2 : 1 }));
     expect(await syncIntegration(db, p, integ)).toMatchObject({ updated: 1 });
-    const [updated] = await db.query<{ content: string; id: string }>("SELECT id, content FROM documents WHERE title = 'Bucles en Python'");
+    const [updated] = await db.query<{ content: string; id: string }>("SELECT id, content FROM documents WHERE title = 'bucles'");
     expect(updated!.id).toBe(bucles.id);
     expect(updated!.content).toBe("while True: pass");
 
     // Unlink: Zinc copy stays, future changes are ignored
-    await unlinkItem(db, id, "n1");
+    await unlinkItem(db, id, "prog/bucles.md");
     files[`${ROOT}/prog/bucles.md`] = "otra versión";
     p.scanDir = async (root) => Object.keys(files).filter((k) => k.startsWith(root + "/")).map((abs) => ({ abs, rel: abs.slice(root.length + 1), size: 1, mtime: 3 }));
     const r4 = await syncIntegration(db, p, integ);
-    expect(r4).toMatchObject({ updated: 0, added: 0 }); // n1 unlinked; n2 has a new mtime but the same hash
+    expect(r4).toMatchObject({ updated: 0, added: 0 }); // bucles unlinked; puertas has a new mtime but the same hash
     const [still] = await db.query<{ content: string }>("SELECT content FROM documents WHERE id = ?", [bucles.id]);
     expect(still!.content).toBe("while True: pass");
     const log = await db.query("SELECT * FROM sync_log WHERE integration_id = ?", [id]);
@@ -96,10 +71,10 @@ describe("OganessonConnector", () => {
     expect((await listDocs(db)).map((d) => [d.title, d.folder])).toEqual([["a", "Apuntes"]]);
   });
 
-  it("rejects manifest paths that escape the folder at import time too", async () => {
+  it("rejects paths that escape the folder at import time", async () => {
     const db = await freshDb();
     const p = fakePlatform({ [`${ROOT}/x.md`]: "x" });
-    const id = await saveIntegration(db, "oganesson", "O", { root: ROOT, recursive: true, autoImport: true, folder: "" });
+    const id = await saveIntegration(db, "local_folder", "O", { root: ROOT, recursive: true, autoImport: true, folder: "" });
     const r = await importItems(db, p, (await getIntegration(db, id))!, [{ externalId: "e", rel: "../fuera.md", abs: "", title: "", mtime: 1, state: "new", documentId: null }]);
     expect(r.errors).toBe(1);
   });

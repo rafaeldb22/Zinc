@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Zinc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.zinc.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,7 +17,9 @@
         "height": 900,
         "minWidth": 960,
         "minHeight": 600,
-        "backgroundColor": "#141416"
+        "backgroundColor": "#141416",
+        "decorations": false,
+        "label": "main"
       }
     ],
     "security": {
@@ -26,8 +28,39 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["Spanish"] } }
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Spanish"
+        ],
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "binaries/syncthing.exe": "binaries/syncthing.exe",
+      "binaries/SYNCTHING-LICENSE.txt": "binaries/SYNCTHING-LICENSE.txt"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIwMTcyOUYyMEVGNjIzQzgKUldUSUkvWU84aWtYSUdhcG54dkE5OEFnSFloNDJITDVrY29LdEpxQm5xTzFWOGU4bUVWcHI1S3YK",
+      "endpoints": [
+        "https://github.com/rafaeldb22/Zinc/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

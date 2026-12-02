@@ -5,6 +5,7 @@ import { localDate, nowIso, uid } from "../util";
 import { audit, type Actor } from "./audit";
 import { indexItem, unindexItem } from "./search";
 import { nextOccurrence } from "./recurrence";
+import { vaultRemove, vaultWrite } from "../vaultHook";
 
 export type TaskStatus = "todo" | "doing" | "waiting" | "done" | "cancelled";
 export interface Task {
@@ -51,6 +52,7 @@ export async function createTask(db: Db, input: TaskInput & { title: string }, a
   const t = (await getTask(db, id))!;
   await reindex(db, t);
   await audit(db, "task.create", ref("task", id), undefined, actor);
+  await vaultWrite(db, ref("task", id), actor);
   bus.emit("tasks");
   return t;
 }
@@ -88,6 +90,7 @@ export async function updateTask(db: Db, id: string, patch: TaskInput, actor: Ac
     if (next) await createTask(db, { ...cur, status: "todo", due_date: next, start_date: null, actual_min: null }, "system");
   }
   await audit(db, "task.update", ref("task", id), changes, actor);
+  await vaultWrite(db, ref("task", id), actor);
   bus.emit("tasks");
   return t;
 }
@@ -101,6 +104,7 @@ export async function deleteTask(db: Db, id: string, actor: Actor = "user") {
   ]);
   await unindexItem(db, r);
   await audit(db, "task.delete", r, undefined, actor);
+  await vaultRemove(db, r, actor);
   bus.emit("tasks");
 }
 

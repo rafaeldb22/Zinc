@@ -7,6 +7,7 @@ import { indexItem, unindexItem } from "./search";
 import { extractInlineTags, syncTags, tagsOf } from "./tags";
 import { suggestRelation, syncWikiLinks } from "./relations";
 import { getSetting } from "./settings";
+import { vaultRemove, vaultWrite } from "../vaultHook";
 
 export type DocKind = "note" | "file" | "link" | "idea" | "conversation" | "transcript" | "email";
 export type Privacy = "public" | "private" | "confidential" | "local_only" | "excluded";
@@ -119,6 +120,7 @@ export async function createDoc(db: Db, n: NewDoc, actor: Actor = "user"): Promi
   );
   await afterContentChange(db, id);
   await audit(db, "document.create", ref("doc", id), { kind, source: n.source ?? "manual" }, actor);
+  if (kind === "note") await vaultWrite(db, ref("doc", id), actor);
   bus.emit("documents");
   return (await getDoc(db, id))!;
 }
@@ -151,6 +153,7 @@ export async function updateDoc(db: Db, id: string, p: DocPatch, actor: Actor = 
   await db.batch(stmts);
   if (textChanged) await afterContentChange(db, id);
   if (textChanged) await audit(db, "document.update", ref("doc", id), undefined, actor);
+  if (cur.kind === "note" && (textChanged || p.folder !== undefined || p.properties)) await vaultWrite(db, ref("doc", id), actor);
   bus.emit("documents");
   return (await getDoc(db, id))!;
 }
@@ -204,6 +207,7 @@ export async function deleteDoc(db: Db, id: string, actor: Actor = "user"): Prom
   ]);
   await unindexItem(db, r);
   await audit(db, "document.delete", r, { title: d.title }, actor);
+  await vaultRemove(db, r, actor);
   bus.emit("documents");
   if (!d.stored_path) return null;
   const [other] = await db.query("SELECT 1 FROM documents WHERE stored_path = ? LIMIT 1", [d.stored_path]);

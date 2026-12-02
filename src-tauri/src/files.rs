@@ -28,6 +28,9 @@ impl Paths {
     pub fn backups(&self) -> PathBuf {
         self.data_dir.join("backups")
     }
+    pub fn vault(&self) -> PathBuf {
+        self.data_dir.join("vault")
+    }
 }
 
 /// Reads `config.json` (only `dataDir` today) and falls back to the OS app-data folder.
@@ -47,6 +50,7 @@ pub fn resolve(app: &AppHandle) -> Result<Paths, String> {
     };
     fs::create_dir_all(data_dir.join("files")).map_err(|e| e.to_string())?;
     fs::create_dir_all(data_dir.join("backups")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(data_dir.join("vault")).map_err(|e| e.to_string())?;
     Ok(Paths { data_dir, config_file })
 }
 

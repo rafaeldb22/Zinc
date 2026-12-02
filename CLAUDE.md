@@ -30,7 +30,7 @@ npx tauri build                           # instalador NSIS
 - No uses nombres de modelos fijos en el código; se obtienen del proveedor.
 - El presupuesto de pago empieza en 0; no lo cambies por defecto.
 - Respeta la privacidad: `excluded` nunca llega a ningún modelo; `local_only` solo a Ollama.
-- No modifiques Oganesson ni su base de datos; no escribas en carpetas externas.
+- No escribas en carpetas externas. La bóveda (`vault/`) es la fuente de verdad: los servicios vuelcan a `.md` mediante `core/vaultHook.ts`; nunca escribas en SQLite algo que no tenga su archivo.
 - No subas el repositorio a servicios externos sin autorización.
 - Operaciones destructivas en la UI ⇒ `confirmDialog`.
 - No borres pruebas para que pase la compilación; no inventes resultados.
@@ -38,8 +38,9 @@ npx tauri build                           # instalador NSIS
 ## Mapa rápido
 
 - `src-tauri/src/`: `db.rs`, `files.rs`, `access.rs`, `ai.rs`, `secrets.rs`, `lib.rs`.
-- `src/core/services/`: documentos, etiquetas/colecciones, relaciones, grafo, búsqueda, tareas, eventos, recurrencia, proyectos, objetivos, personal (diario, memoria, bandeja, notificaciones, entidades), paneles, ajustes, auditoría.
+- `src/core/services/`: documentos, etiquetas/colecciones, relaciones, grafo, búsqueda, tareas, eventos, recurrencia, proyectos, objetivos, personal (memoria, bandeja, notificaciones, entidades), actividad, paneles, ajustes, auditoría.
 - `src/ai/`: types, providers, router, budget, client (`runAI`), rag, assistant (`ask`, `applyProposal`), enrich, conversations.
 - `src/automations/`: engine (planificador, recordatorios), handlers.
-- `src/integrations/connectors.ts`: Oganesson, carpetas, Obsidian, ICS, GitHub.
+- `src/integrations/connectors.ts`: carpetas, Obsidian, GitHub.
+- `src/core/vault.ts` + `frontmatter.ts`: bóveda ↔ índice. `src/core/sync.ts` + `src-tauri/src/sync.rs`: Syncthing. `src-tauri/src/pty.rs` + `ui/views/Terminal.tsx`: terminal IA. `ui/titlebar.tsx`: barra de título y actualizador.
 - `src/ui/`: App, shell, kit, store, hooks, Editor, graphModel, dnd, importer, refs, views/*.

@@ -40,16 +40,16 @@ export default function Stats() {
         docs: await q("SELECT count(*) AS n FROM documents WHERE archived = 0"), notes: await q("SELECT count(*) AS n FROM documents WHERE kind = 'note' AND archived = 0"),
         links: await q("SELECT count(*) AS n FROM relations WHERE status = 'accepted'"), tags: await q("SELECT count(*) AS n FROM tags"),
         open: await q("SELECT count(*) AS n FROM tasks WHERE status NOT IN ('done','cancelled')"), doneTotal: await q("SELECT count(*) AS n FROM tasks WHERE status = 'done'"),
-        projects: await q("SELECT count(*) AS n FROM projects WHERE status = 'active'"), journal: await q("SELECT count(*) AS n FROM journal_entries WHERE trim(content) <> ''"),
+        projects: await q("SELECT count(*) AS n FROM projects WHERE status = 'active'"),
         orphans: await q("SELECT count(*) AS n FROM documents d WHERE archived = 0 AND NOT EXISTS (SELECT 1 FROM relations r WHERE (r.src = 'doc:'||d.id OR r.dst = 'doc:'||d.id) AND r.status = 'accepted')"),
       },
       done: weeks.map((w, i) => ({ label: w.slice(5), value: done[i]!, hint: `Semana del ${w}` })),
       docs: days.map((x, i) => ({ label: x.slice(8), value: docs[i]!, hint: x })),
       byKind, ai,
     };
-  }, ["documents", "tasks", "relations", "ai", "journal", "projects"]);
+  }, ["documents", "tasks", "relations", "ai", "projects"]);
   const t = d.data?.totals;
-  const stats: [string, number | undefined][] = [["Documentos", t?.docs], ["Notas", t?.notes], ["Conexiones", t?.links], ["Etiquetas", t?.tags], ["Tareas abiertas", t?.open], ["Tareas completadas", t?.doneTotal], ["Proyectos activos", t?.projects], ["Entradas de diario", t?.journal], ["Documentos sin conexiones", t?.orphans]];
+  const stats: [string, number | undefined][] = [["Documentos", t?.docs], ["Notas", t?.notes], ["Conexiones", t?.links], ["Etiquetas", t?.tags], ["Tareas abiertas", t?.open], ["Tareas completadas", t?.doneTotal], ["Proyectos activos", t?.projects], ["Documentos sin conexiones", t?.orphans]];
   return (
     <div className="flex flex-col h-full min-h-0">
       <Header title="Estadísticas" sub="Calculadas localmente a partir de tus datos" />

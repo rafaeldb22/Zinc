@@ -55,6 +55,8 @@ export function useHotkey(combo: string, handler: (e: KeyboardEvent) => void) {
     const parts = combo.toLowerCase().split("+");
     const key = parts.at(-1)!;
     const onKey = (e: KeyboardEvent) => {
+      // Inside the terminal every key belongs to the shell / Claude Code, except the palette.
+      if ((e.target as Element | null)?.closest?.(".xterm") && combo !== "ctrl+k") return;
       if (parts.includes("ctrl") !== (e.ctrlKey || e.metaKey)) return;
       if (parts.includes("shift") !== e.shiftKey) return;
       if (parts.includes("alt") !== e.altKey) return;

@@ -2,7 +2,8 @@ import type { Db } from "../db/types";
 import { bus } from "../bus";
 import { ref } from "../refs";
 import { nowIso, uid } from "../util";
-import { audit } from "./audit";
+import { audit, type Actor } from "./audit";
+import { vaultRemove, vaultWrite } from "../vaultHook";
 import { indexItem, unindexItem } from "./search";
 
 export type Horizon = "short" | "medium" | "long";
@@ -22,7 +23,7 @@ export async function getGoal(db: Db, id: string) {
   return g;
 }
 
-export async function saveGoal(db: Db, g: Partial<Goal> & { title: string }): Promise<Goal> {
+export async function saveGoal(db: Db, g: Partial<Goal> & { title: string }, actor: Actor = "user"): Promise<Goal> {
   if (!g.title.trim()) throw new Error("El objetivo necesita un título");
   if (g.kind === "quantitative" && (g.target_value === null || g.target_value === undefined)) throw new Error("Un objetivo cuantitativo necesita un valor objetivo");
   const now = nowIso();
@@ -37,18 +38,21 @@ export async function saveGoal(db: Db, g: Partial<Goal> & { title: string }): Pr
       g.metric_unit ?? null, g.target_value ?? null, g.current_value ?? null, g.status ?? "active", now, now],
   );
   await indexItem(db, ref("goal", id), "goal", g.title, g.description ?? "");
-  await audit(db, g.id ? "goal.update" : "goal.create", ref("goal", id));
+  await audit(db, g.id ? "goal.update" : "goal.create", ref("goal", id), undefined, actor);
+  await vaultWrite(db, ref("goal", id), actor);
   bus.emit("goals");
   return (await getGoal(db, id))!;
 }
 
-export async function deleteGoal(db: Db, id: string) {
+export async function deleteGoal(db: Db, id: string, actor: Actor = "user") {
   const r = ref("goal", id);
   await db.batch([
     { sql: "DELETE FROM relations WHERE src = ? OR dst = ?", params: [r, r] },
     { sql: "DELETE FROM goals WHERE id = ?", params: [id] },
   ]);
   await unindexItem(db, r);
+  await audit(db, "goal.delete", r, undefined, actor);
+  await vaultRemove(db, r, actor);
   bus.emit("goals");
 }
 

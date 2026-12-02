@@ -1,5 +1,11 @@
 # Estado del desarrollo
 
+## 0.2.0 (2026-12-02)
+
+- Verificado: `npm run typecheck`, 70 pruebas Vitest, 7 pruebas Rust, instalador NSIS firmado para el actualizador.
+- Probado a mano en Windows 11: terminal IA con Claude Code (suscripción), bóveda `.md` ↔ índice, actividad, ajustes de sincronización con Syncthing incluido; Syncthing se cierra con Zinc incluso al forzar el cierre (Job Object).
+- Sin probar: sincronización real entre dos equipos, Codex, actualización 0.2 → 0.3 (la primera actualización automática llegará con la siguiente versión).
+
 _Última actualización: 2026-12-02_
 
 ## Resumen

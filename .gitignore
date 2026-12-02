@@ -7,3 +7,4 @@ src-tauri/gen
 coverage
 test-results
 playwright-report
+src-tauri/binaries/syncthing.exe

@@ -212,13 +212,12 @@ export async function backupJob(ctx: AutomationContext): Promise<AutomationOutpu
 }
 
 export async function integrationsSync(ctx: AutomationContext): Promise<AutomationOutput> {
-  const { listIntegrations, syncIntegration, syncIcsUrl } = await import("../integrations/connectors");
+  const { listIntegrations, syncIntegration } = await import("../integrations/connectors");
   const lines: string[] = [];
   for (const i of await listIntegrations(ctx.db)) {
     if (!i.enabled) continue;
     try {
-      if (i.kind === "ics_url") { const r = await syncIcsUrl(ctx.db, ctx.platform, i); lines.push(`- ${i.name}: ${r.added} nuevos, ${r.updated} actualizados`); }
-      else if (["oganesson", "local_folder", "obsidian"].includes(i.kind)) {
+      if (["local_folder", "obsidian"].includes(i.kind)) {
         const r = await syncIntegration(ctx.db, ctx.platform, i);
         lines.push(`- ${i.name}: ${r.added} nuevos, ${r.updated} actualizados, ${r.errors} errores${r.pendingReview ? `, ${r.pendingReview} pendientes de revisión` : ""}`);
       }
