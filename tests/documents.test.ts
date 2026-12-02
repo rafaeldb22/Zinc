@@ -82,3 +82,16 @@ describe("import pipeline", () => {
     expect(await deleteDoc(db, doc.id)).toBe(doc.stored_path);
   });
 });
+
+describe("collections", () => {
+  it("adds, counts and deletes", async () => {
+    const t = await import("../src/core/services/tags");
+    const db = await freshDb();
+    const c = await t.createCollection(db, "Lecturas");
+    await t.addToCollection(db, c, "doc:a"); await t.addToCollection(db, c, "doc:a"); await t.addToCollection(db, c, "doc:b");
+    expect((await t.listCollections(db))[0]).toMatchObject({ name: "Lecturas", count: 2 });
+    await t.deleteCollection(db, c);
+    expect(await t.listCollections(db)).toEqual([]);
+    await expect(t.createCollection(db, " ")).rejects.toThrow();
+  });
+});

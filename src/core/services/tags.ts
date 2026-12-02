@@ -56,3 +56,28 @@ export async function deleteTag(db: Db, id: string) {
   await db.execute("DELETE FROM tags WHERE id = ?", [id]);
   bus.emit("tags");
 }
+
+// ---------- collections (manual groupings across any entity type) ----------
+export interface Collection { id: string; name: string; description: string; created_at: string; count: number }
+export async function listCollections(db: Db): Promise<Collection[]> {
+  return db.query<Collection>("SELECT c.*, (SELECT count(*) FROM collection_items i WHERE i.collection_id = c.id) AS count FROM collections c ORDER BY c.name COLLATE NOCASE");
+}
+export async function createCollection(db: Db, name: string, description = ""): Promise<string> {
+  if (!name.trim()) throw new Error("La colección necesita un nombre");
+  const id = uid();
+  await db.execute("INSERT INTO collections(id, name, description, created_at) VALUES (?, ?, ?, ?)", [id, name.trim(), description, nowIso()]);
+  bus.emit("tags");
+  return id;
+}
+export async function deleteCollection(db: Db, id: string) {
+  await db.batch([{ sql: "DELETE FROM collection_items WHERE collection_id = ?", params: [id] }, { sql: "DELETE FROM collections WHERE id = ?", params: [id] }]);
+  bus.emit("tags");
+}
+export async function addToCollection(db: Db, collectionId: string, ref: string) {
+  await db.execute("INSERT OR IGNORE INTO collection_items(collection_id, ref) VALUES (?, ?)", [collectionId, ref]);
+  bus.emit("tags");
+}
+export async function removeFromCollection(db: Db, collectionId: string, ref: string) {
+  await db.execute("DELETE FROM collection_items WHERE collection_id = ? AND ref = ?", [collectionId, ref]);
+  bus.emit("tags");
+}
