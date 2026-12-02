@@ -1,0 +1,289 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import Sigma, { DEFAULT_STYLES } from "sigma";
+import FA2Layout from "graphology-layout-forceatlas2/worker";
+import type Graph from "graphology";
+import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal } from "lucide-react";
+import { app } from "../../app";
+import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
+import { getSetting, setSetting } from "../../core/services/settings";
+import { buildGraph, DEFAULT_GRAPH_SETTINGS, TYPE_COLOR, TYPE_LABEL, type GraphSettings } from "../graphModel";
+import { useData, useDebounced } from "../hooks";
+import { openRef, reportError, useUi } from "../store";
+import { Button, cx, Empty, IconButton, Input, Select, Toggle } from "../kit";
+import { token } from "../theme";
+import { REF_KIND_LABEL } from "../refs";
+
+export default function GraphView() {
+  const { route, go } = useUi();
+  const center = route.id && route.id.includes(":") ? route.id : null;
+  const [settings, setSettings] = useState<GraphSettings | null>(null);
+  useEffect(() => { getSetting(app.db, "graph.settings", DEFAULT_GRAPH_SETTINGS).then((s) => setSettings({ ...DEFAULT_GRAPH_SETTINGS, ...s }), reportError); }, []);
+  const persisted = useDebounced(settings, 500);
+  useEffect(() => { if (persisted) void setSetting(app.db, "graph.settings", persisted).catch(() => {}); }, [persisted]);
+
+  const data = useData(async () => {
+    if (!settings) return null;
+    const d = await loadGraph(app.db, { tags: settings.tags, tasks: settings.tasks, events: settings.events, suggested: settings.suggested, missing: settings.missing });
+    const tagsByRef = new Map<string, string[]>();
+    for (const r of await app.db.query<{ ref: string; name: string }>("SELECT g.ref, t.name FROM taggings g JOIN tags t ON t.id = g.tag_id")) (tagsByRef.get(r.ref) ?? tagsByRef.set(r.ref, []).get(r.ref)!).push(r.name);
+    const projectNames = new Map((await app.db.query<{ id: string; name: string }>("SELECT id, name FROM projects")).map((p) => [p.id, p.name]));
+    return { d, tagsByRef, projectNames };
+  }, ["documents", "relations", "tags", "projects", "tasks", "events", "goals"], [settings?.tags, settings?.tasks, settings?.events, settings?.suggested, settings?.missing]);
+
+  if (!settings) return null;
+  return (
+    <div className="relative flex-1 min-h-0 flex">
+      <Canvas settings={settings} data={data.data ?? null} center={center} onCenter={(c) => go({ view: "graph", id: c ?? undefined })} />
+      <Panels settings={settings} onChange={(p) => setSettings((s) => ({ ...s!, ...p }))} center={center} onExitLocal={() => go({ view: "graph" })} />
+    </div>
+  );
+}
+
+interface Hover { node: string; x: number; y: number }
+
+function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings; data: { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> } | null; center: string | null; onCenter: (c: string | null) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const sigma = useRef<Sigma | null>(null);
+  const layout = useRef<FA2Layout | null>(null);
+  const graph = useRef<Graph | null>(null);
+  const hovered = useRef<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [running, setRunning] = useState(false);
+  const [full, setFull] = useState(false);
+  const [theme, setThemeName] = useState(document.documentElement.dataset.theme);
+  const toast = useUi((s) => s.toast);
+  useEffect(() => { const f = (e: Event) => setThemeName((e as CustomEvent<string>).detail); window.addEventListener("zinc-theme", f); return () => window.removeEventListener("zinc-theme", f); }, []);
+
+  const g = useMemo(() => (data ? buildGraph({ data: data.d, settings, tagsByRef: data.tagsByRef, projectNames: data.projectNames, center }) : null),
+    // Forces/display-only settings must not rebuild the graph (that would discard the running layout).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, center, settings.search, settings.orphans, settings.colorBy, JSON.stringify(settings.groups), settings.depth, settings.nodeSize, settings.linkThickness]);
+
+  const persist = () => {
+    const gr = graph.current;
+    if (!gr) return;
+    const pos: { ref: string; x: number; y: number; pinned: boolean }[] = [];
+    gr.forEachNode((k, a) => pos.push({ ref: k, x: a.x as number, y: a.y as number, pinned: !!a.pinned }));
+    void savePositions(app.db, pos).catch(reportError);
+  };
+  const stopLayout = () => { if (layout.current?.isRunning()) { layout.current.stop(); persist(); } setRunning(false); };
+  const startLayout = (ms?: number) => {
+    if (!layout.current) return;
+    layout.current.start(); setRunning(true);
+    if (ms) setTimeout(() => { if (layout.current?.isRunning()) stopLayout(); }, ms);
+  };
+
+  // (Re)create renderer and layout when the graph topology changes.
+  useEffect(() => {
+    if (!g || !host.current) return;
+    graph.current = g;
+    const fg = token("fg"), muted = token("muted"), faint = token("faint"), surface = token("surface");
+    const edgeColor = theme === "light" ? "#b9c9cc" : "#2f5157";
+    g.forEachEdge((e, a) => g.setEdgeAttribute(e, "color", a.status === "suggested" ? (theme === "light" ? "#d9c9a0" : "#5a5038") : edgeColor));
+    const s = new Sigma(g, host.current, {
+      styles: { ...DEFAULT_STYLES, nodes: { ...DEFAULT_STYLES.nodes, labelColor: muted, backdropColor: surface, backdropShadowColor: "rgba(0,0,0,0.35)", labelFont: "Segoe UI, system-ui, sans-serif", labelSize: 12 } },
+      settings: { enableNodeDrag: true, labelRenderedSizeThreshold: settings.textFade, renderLabels: settings.labels, gestureTarget: "graph", hideEdgesOnMove: g.size > 15000, stagePadding: 40 },
+      nodeReducer: (key, _d, _a, state, _gs, gr) => {
+        const focus = hovered.current ?? selectedRef.current;
+        if (!focus || !gr.hasNode(focus)) return {};
+        if (key === focus) return { labelVisibility: "visible", zIndex: 2, labelColor: fg };
+        if (gr.areNeighbors(key, focus)) return { labelVisibility: "visible", zIndex: 1, labelColor: fg };
+        return state.isDragged ? {} : { color: faint, labelVisibility: "hidden", zIndex: 0, opacity: 0.35 };
+      },
+      edgeReducer: (key, _d, _a, _st, _gs, gr) => {
+        const focus = hovered.current ?? selectedRef.current;
+        if (!focus || !gr.hasNode(focus)) return {};
+        return gr.hasExtremity(key, focus) ? { color: token("accent"), size: 1.4 * settings.linkThickness, zIndex: 1 } : { visibility: "hidden" };
+      },
+    });
+    sigma.current = s;
+    s.on("enterNode", ({ node, event }) => { hovered.current = node; setHover({ node, x: event.x, y: event.y }); s.refresh({ skipIndexation: true }); });
+    s.on("leaveNode", () => { hovered.current = null; setHover(null); s.refresh({ skipIndexation: true }); });
+    s.on("clickNode", ({ node }) => { selectedRef.current = node; setSelected(node); s.refresh({ skipIndexation: true }); });
+    s.on("clickStage", () => { selectedRef.current = null; setSelected(null); s.refresh({ skipIndexation: true }); });
+    s.on("doubleClickNode", ({ node, preventSigmaDefault }) => { preventSigmaDefault(); if (!node.startsWith("tag:") && !node.startsWith("missing:")) openRef(node); });
+    s.on("nodeDragStart", ({ node }) => { g.setNodeAttribute(node, "fixed", true); });
+    s.on("nodeDragEnd", ({ node }) => {
+      // Dragged nodes stay where the user put them (pinned), like Obsidian.
+      g.mergeNodeAttributes(node, { fixed: true, pinned: true });
+      persist();
+    });
+
+    const big = g.order > 2000;
+    const fa2 = new FA2Layout(g, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: big, edgeWeightInfluence: settings.linkStrength, adjustSizes: false, linLogMode: false } });
+    layout.current = fa2;
+    let needsLayout = false;
+    g.forEachNode((_k, a) => { if (!a.hadPosition) needsLayout = true; });
+    if (needsLayout && g.order > 1) startLayout(Math.min(12000, 2500 + g.order * 2));
+    if (center && g.hasNode(center)) { selectedRef.current = center; setSelected(center); }
+    return () => { fa2.kill(); layout.current = null; s.kill(); sigma.current = null; setRunning(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [g, theme]);
+
+  // Display-only settings apply live.
+  useEffect(() => {
+    sigma.current?.setSetting("labelRenderedSizeThreshold" as never, settings.textFade as never);
+    sigma.current?.setSetting("renderLabels" as never, settings.labels as never);
+  }, [settings.textFade, settings.labels]);
+  // Forces restart the layout with new parameters.
+  const firstForces = useRef(true);
+  useEffect(() => {
+    if (firstForces.current) { firstForces.current = false; return; }
+    const gr = graph.current;
+    if (!gr || !layout.current) return;
+    layout.current.kill();
+    layout.current = new FA2Layout(gr, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: gr.order > 2000, edgeWeightInfluence: settings.linkStrength } });
+    startLayout(4000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.gravity, settings.repulsion, settings.slowDown, settings.linkStrength]);
+
+  useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener("fullscreenchange", f); return () => document.removeEventListener("fullscreenchange", f); }, []);
+  const toggleFull = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void wrap.current?.requestFullscreen().catch(() => toast("Pantalla completa no disponible", "error")); };
+  const resetLayout = async () => {
+    stopLayout();
+    await clearPositions(app.db).catch(reportError);
+    const gr = graph.current;
+    gr?.forEachNode((k, a) => { if (!a.pinned) { const t = Math.random() * Math.PI * 2, r = Math.random() * 100; gr.mergeNodeAttributes(k, { x: Math.cos(t) * r, y: Math.sin(t) * r, fixed: false }); } });
+    startLayout(8000);
+  };
+  const togglePin = (k: string) => {
+    const gr = graph.current;
+    if (!gr?.hasNode(k)) return;
+    const p = !gr.getNodeAttribute(k, "pinned");
+    gr.mergeNodeAttributes(k, { pinned: p, fixed: p });
+    persist(); setSelected(null); setTimeout(() => setSelected(k));
+  };
+  const focusNode = (k: string) => {
+    const s = sigma.current;
+    if (!s || !graph.current?.hasNode(k)) return;
+    const d = s.getNodeDisplayData(k);
+    if (d) void s.getCamera().animate({ x: d.x, y: d.y, ratio: 0.4 }, { duration: 400 });
+  };
+
+  const gr = graph.current;
+  const sel = selected && gr?.hasNode(selected) ? { id: selected, a: gr.getNodeAttributes(selected), neighbours: gr.neighbors(selected) } : null;
+
+  return (
+    <div ref={wrap} className="relative flex-1 min-w-0 min-h-0" style={{ background: "var(--z-graph-bg)" }}>
+      <div ref={host} className="absolute inset-0" aria-label="Grafo de conocimiento" role="img" />
+      {g && g.order === 0 && <div className="absolute inset-0 grid place-items-center"><Empty icon={Network} title={settings.search ? "Ningún nodo coincide con la búsqueda" : "El grafo está vacío"}>Crea notas con [[enlaces]], importa documentos o activa etiquetas y tareas en los filtros.</Empty></div>}
+      <div className="absolute left-3 top-3 flex items-center gap-1 rounded-z border border-line bg-surface/90 p-0.5 backdrop-blur">
+        <IconButton icon={running ? Pause : Play} label={running ? "Detener la simulación" : "Reanudar la simulación"} onClick={() => (running ? stopLayout() : startLayout())} />
+        <IconButton icon={RotateCcw} label="Reorganizar (borra posiciones no fijadas)" onClick={() => void resetLayout()} />
+        <IconButton icon={Crosshair} label="Centrar vista" onClick={() => void sigma.current?.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 300 })} />
+        <IconButton icon={full ? Minimize2 : Maximize2} label={full ? "Salir de pantalla completa" : "Pantalla completa"} onClick={toggleFull} />
+        <span className="px-2 text-[11px] text-faint">{g ? `${g.order} nodos · ${g.size} enlaces` : "Cargando…"}</span>
+      </div>
+      {hover && gr?.hasNode(hover.node) && <Preview node={hover.node} label={gr.getNodeAttribute(hover.node, "label") as string} type={gr.getNodeAttribute(hover.node, "type0") as string} degree={gr.degree(hover.node)} x={hover.x} y={hover.y} />}
+      {sel && (
+        <div className="absolute left-3 bottom-3 w-72 rounded-z border border-line bg-surface/95 p-3 text-xs shadow-lg backdrop-blur">
+          <div className="flex items-start gap-1">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold truncate">{sel.a.label as string}</div>
+              <div className="text-faint">{TYPE_LABEL[sel.a.type0 as keyof typeof TYPE_LABEL]} · {sel.neighbours.length} conexiones{sel.a.pinned ? " · fijado" : ""}</div>
+            </div>
+            <IconButton icon={X} label="Deseleccionar" className="h-6 w-6" onClick={() => { selectedRef.current = null; setSelected(null); sigma.current?.refresh(); }} />
+          </div>
+          <div className="flex flex-wrap gap-1 mt-2">
+            {!sel.id.startsWith("tag:") && !sel.id.startsWith("missing:") && <Button size="sm" icon={ExternalLink} onClick={() => openRef(sel.id)}>Abrir</Button>}
+            <Button size="sm" icon={Network} onClick={() => onCenter(sel.id)}>Grafo local</Button>
+            <Button size="sm" icon={sel.a.pinned ? PinOff : Pin} onClick={() => togglePin(sel.id)}>{sel.a.pinned ? "Soltar" : "Fijar"}</Button>
+            <Button size="sm" icon={Crosshair} onClick={() => focusNode(sel.id)}>Enfocar</Button>
+          </div>
+          {!!sel.neighbours.length && (
+            <ul className="mt-2 max-h-40 overflow-auto">
+              {sel.neighbours.slice(0, 50).map((n) => <li key={n}><button type="button" className="w-full truncate text-left py-0.5 text-muted hover:text-fg" onClick={() => { selectedRef.current = n; setSelected(n); focusNode(n); sigma.current?.refresh(); }}>{gr!.getNodeAttribute(n, "label") as string}</button></li>)}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Preview({ node, label, type, degree, x, y }: { node: string; label: string; type: string; degree: number; x: number; y: number }) {
+  const snippet = useData(async () => {
+    if (!node.startsWith("doc:")) return "";
+    const [r] = await app.db.query<{ t: string }>("SELECT coalesce(ai_summary, substr(content, 1, 280)) AS t FROM documents WHERE id = ? AND privacy <> 'excluded'", [node.slice(4)]);
+    return r?.t ?? "";
+  }, [], [node]);
+  return (
+    <div className="absolute z-10 w-64 pointer-events-none rounded-z border border-line bg-surface p-2.5 text-xs shadow-xl" style={{ left: Math.min(x + 16, window.innerWidth - 300), top: y + 12 }}>
+      <div className="font-semibold text-[13px] truncate">{label}</div>
+      <div className="text-faint">{TYPE_LABEL[type as keyof typeof TYPE_LABEL] ?? REF_KIND_LABEL[node.split(":")[0]!]} · {degree} conexiones</div>
+      {snippet.data && <p className="mt-1 text-muted line-clamp-5 whitespace-pre-wrap">{snippet.data}</p>}
+      <div className="mt-1 text-[10px] text-faint">Doble clic para abrir · arrastra para fijar</div>
+    </div>
+  );
+}
+
+function Panels({ settings: s, onChange, center, onExitLocal }: { settings: GraphSettings; onChange: (p: Partial<GraphSettings>) => void; center: string | null; onExitLocal: () => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("zinc.graph.panels") ?? "") as Record<string, boolean>; } catch { return { filters: true }; } });
+  const [collapsed, setCollapsed] = useState(false);
+  const toggle = (k: string) => { const n = { ...open, [k]: !open[k] }; setOpen(n); try { localStorage.setItem("zinc.graph.panels", JSON.stringify(n)); } catch { /* ignore */ } };
+  if (collapsed) return <div className="absolute right-3 top-3"><IconButton icon={SlidersHorizontal} label="Mostrar ajustes del grafo" className="bg-surface border border-line" onClick={() => setCollapsed(false)} /></div>;
+  const Sec = ({ id, title, children }: { id: string; title: string; children: React.ReactNode }) => (
+    <section className="border-b border-line last:border-0">
+      <button type="button" aria-expanded={!!open[id]} onClick={() => toggle(id)} className="flex w-full items-center h-8 px-3 text-[12px] font-semibold hover:bg-surface-2">
+        <span className={cx("mr-1.5 text-faint transition-transform", open[id] && "rotate-90")}>›</span>{title}
+      </button>
+      {open[id] && <div className="px-3 pb-3 space-y-2 text-xs">{children}</div>}
+    </section>
+  );
+  const Slider = ({ label, k, min, max, step }: { label: string; k: keyof GraphSettings; min: number; max: number; step: number }) => (
+    <label className="block"><div className="flex justify-between text-muted"><span>{label}</span><span className="text-faint">{String(s[k])}</span></div>
+      <input type="range" className="w-full accent-[var(--z-accent)]" min={min} max={max} step={step} value={s[k] as number} onChange={(e) => onChange({ [k]: Number(e.target.value) } as Partial<GraphSettings>)} />
+    </label>
+  );
+  return (
+    <div className="absolute right-3 top-3 w-64 max-h-[calc(100%-24px)] overflow-auto rounded-z border border-line bg-surface/95 shadow-lg backdrop-blur">
+      <div className="flex items-center h-8 px-3 border-b border-line text-[11px] text-faint">
+        {center ? <span className="flex-1 truncate">Grafo local · profundidad {s.depth}</span> : <span className="flex-1">Grafo global</span>}
+        {center && <button type="button" className="text-accent hover:underline mr-2" onClick={onExitLocal}>Ver global</button>}
+        <IconButton icon={X} label="Ocultar ajustes" className="h-6 w-6" onClick={() => setCollapsed(true)} />
+      </div>
+      <Sec id="filters" title="Filtros">
+        <Input value={s.search} onChange={(e) => onChange({ search: e.target.value })} placeholder="Buscar nodos…" aria-label="Buscar nodos" />
+        <Toggle checked={s.tags} onChange={(v) => onChange({ tags: v })} label="Etiquetas" />
+        <Toggle checked={s.tasks} onChange={(v) => onChange({ tasks: v })} label="Tareas" />
+        <Toggle checked={s.events} onChange={(v) => onChange({ events: v })} label="Eventos" />
+        <Toggle checked={s.missing} onChange={(v) => onChange({ missing: v })} label="Notas sin crear" />
+        <Toggle checked={s.orphans} onChange={(v) => onChange({ orphans: v })} label="Huérfanos" />
+        <Toggle checked={s.suggested} onChange={(v) => onChange({ suggested: v })} label="Relaciones sugeridas" />
+        {center && <Slider label="Profundidad" k="depth" min={1} max={4} step={1} />}
+      </Sec>
+      <Sec id="groups" title="Grupos">
+        <Select value={s.colorBy} onChange={(e) => onChange({ colorBy: e.target.value as GraphSettings["colorBy"] })} aria-label="Colorear por">
+          <option value="type">Color por tipo</option><option value="community">Color por comunidad (Louvain)</option><option value="groups">Color por grupos</option>
+        </Select>
+        {s.colorBy === "type" && <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">{(["note", "file", "idea", "link", "concept", "project", "tag", "task"] as const).map((t) => <span key={t} className="flex items-center gap-1.5 text-muted"><span className="h-2 w-2 rounded-full" style={{ background: TYPE_COLOR[t] }} />{TYPE_LABEL[t]}</span>)}</div>}
+        {s.colorBy === "groups" && (<>
+          {s.groups.map((g, i) => (
+            <div key={i} className="flex items-center gap-1">
+              <input type="color" value={g.color} aria-label="Color del grupo" className="h-6 w-6 shrink-0 bg-transparent" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)) })} />
+              <Input value={g.query} placeholder="tag:x · path:carpeta · type:file" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, query: e.target.value } : x)) })} />
+              <IconButton icon={X} label="Quitar grupo" className="h-6 w-6 shrink-0" onClick={() => onChange({ groups: s.groups.filter((_, j) => j !== i) })} />
+            </div>
+          ))}
+          <Button size="sm" icon={Plus} onClick={() => onChange({ groups: [...s.groups, { query: "", color: ["#d4b65c", "#a68bd8", "#d886a8", "#7cc4a4"][s.groups.length % 4]! }] })}>Nuevo grupo</Button>
+        </>)}
+      </Sec>
+      <Sec id="display" title="Visualización">
+        <Toggle checked={s.labels} onChange={(v) => onChange({ labels: v })} label="Mostrar etiquetas de texto" />
+        <Slider label="Umbral de texto" k="textFade" min={0} max={20} step={1} />
+        <Slider label="Tamaño de nodos" k="nodeSize" min={0.3} max={3} step={0.1} />
+        <Slider label="Grosor de enlaces" k="linkThickness" min={0.2} max={4} step={0.1} />
+      </Sec>
+      <Sec id="forces" title="Fuerzas">
+        <Slider label="Gravedad" k="gravity" min={0} max={10} step={0.1} />
+        <Slider label="Repulsión" k="repulsion" min={1} max={100} step={1} />
+        <Slider label="Fuerza de enlaces" k="linkStrength" min={0} max={3} step={0.1} />
+        <Slider label="Amortiguación" k="slowDown" min={1} max={20} step={0.5} />
+        <Button size="sm" onClick={() => onChange({ gravity: DEFAULT_GRAPH_SETTINGS.gravity, repulsion: DEFAULT_GRAPH_SETTINGS.repulsion, linkStrength: DEFAULT_GRAPH_SETTINGS.linkStrength, slowDown: DEFAULT_GRAPH_SETTINGS.slowDown })}>Restablecer fuerzas</Button>
+      </Sec>
+    </div>
+  );
+}
