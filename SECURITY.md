@@ -1,0 +1,39 @@
+# Seguridad y privacidad
+
+## Principios
+
+1. Local primero: los datos viven en el equipo del usuario; no hay servidor ni telemetría.
+2. Mínimo privilegio en la frontera IPC: el WebView no puede leer archivos, rutas ni claves arbitrarias.
+3. Nada externo sin acción explícita del usuario (claves, integraciones, URL).
+4. Los datos externos (web, correo, archivos, manifiestos) son no fiables.
+
+## Controles
+
+| Riesgo | Control | Código |
+|---|---|---|
+| Lectura/escritura arbitraria de archivos desde el frontend | Lista blanca: solo rutas elegidas en diálogos nativos ejecutados en Rust, archivos soltados, carpetas concedidas (persistidas en `roots.json`) y el almacén propio. `..` rechazado léxicamente; se canonicaliza el ancestro existente más cercano; si falla, se deniega | `access.rs` |
+| Escape de carpeta en integraciones | `contained()` exige componentes normales y verifica tras canonicalizar | `files.rs` |
+| Exposición de claves API | Claves en Windows Credential Manager; inyectadas en Rust; nunca se devuelven; se ocultan en mensajes de error | `secrets.rs`, `ai.rs` |
+| Redirigir el proxy de IA | URL base fija por proveedor; ruta relativa sin `..` ni `://`; Ollama solo loopback con puerto explícito | `ai.rs` |
+| SSRF en «guardar enlace», ICS y GitHub | Solo http(s); se bloquean nombres locales e IP no públicas (incluidas IPv4 mapeadas, NAT64, 6to4, Teredo, CGNAT, multicast, documentación); el resolvedor DNS descarta IP no públicas (sin ventana de rebinding); cada redirección se revalida; límite de 5 MB en streaming | `files.rs` |
+| Inyección de prompts | Contenido delimitado como datos; las herramientas de escritura solo proponen; confirmación obligatoria | `assistant.ts` |
+| Fuga de documentos restringidos | Filtros de privacidad en RAG, herramientas, grafo, automatizaciones e historial del chat | `rag.ts`, `assistant.ts`, `handlers.ts` |
+| XSS en Markdown | react-markdown sin HTML crudo; URL limitadas a http(s)/mailto/enlaces internos; los enlaces externos se abren en el navegador del sistema | `ui/kit.tsx` |
+| Inyección SQL | Siempre consultas parametrizadas; FTS5 con tokens entrecomillados | `db.rs`, `search.ts` |
+| Inyección de fórmulas en CSV | Prefijo `'` en celdas que empiezan por `= + - @` | `backup.ts` |
+| Gasto inesperado | Presupuesto 0 por defecto; precio desconocido ⇒ rechazo; confirmación por umbral | `budget.ts` |
+| Pérdida de datos | Versiones de documentos; copias VACUUM INTO; copia previa a restaurar; confirmación en acciones destructivas | `documents.ts`, `backup.ts` |
+
+CSP estricta en `tauri.conf.json`; capacidades de Tauri mínimas (`capabilities/default.json`).
+
+## Lo que Zinc nunca hace
+
+- Modificar o borrar archivos originales de carpetas externas, de Oganesson o de bóvedas de Obsidian.
+- Acceder a la base de datos de Oganesson.
+- Indexar un buzón de correo completo.
+- Incluir credenciales en exportaciones, registros o conversaciones con modelos.
+- Activar facturación o llamadas de pago sin límites configurados por el usuario.
+
+## Notificar un problema
+
+Proyecto personal: abre una incidencia privada con el propietario del repositorio.
