@@ -94,6 +94,7 @@ async function render(db: Db, kind: Kind, id: string): Promise<{ title: string; 
   }, g.description) };
 }
 
+const RESTRICTED = new Set(["confidential", "local_only", "excluded"]);
 const TABLE: Record<Kind, string> = { note: "documents", task: "tasks", project: "projects", goal: "goals" };
 const kindOf = (r: string): Kind | null => {
   const { type } = parseRef(r);
@@ -114,6 +115,15 @@ export function createVault(db: Db, platform: Platform) {
     const kind = kindOf(r);
     if (!kind) return;
     const id = parseRef(r).id;
+    // Restricted notes never reach the vault: the AI reads it and Syncthing copies it to other devices.
+    if (kind === "note") {
+      const [d] = await db.query<{ privacy: string }>("SELECT privacy FROM documents WHERE id = ?", [id]);
+      if (d && RESTRICTED.has(d.privacy)) {
+        await remove(db, r);
+        await db.execute("UPDATE documents SET path = NULL WHERE id = ?", [id]);
+        return;
+      }
+    }
     const out = await render(db, kind, id);
     if (!out) return;
     const [row] = await db.query<{ path: string | null }>(`SELECT path FROM ${TABLE[kind]} WHERE id = ?`, [id]);
@@ -213,7 +223,7 @@ export function createVault(db: Db, platform: Platform) {
   /** Start-up: rows from older versions get a file, then every file is (re)imported, then vanished files are dropped. */
   async function fullSync() {
     for (const kind of ["project", "goal", "task", "note"] as Kind[]) {
-      const where = kind === "note" ? "kind = 'note' AND path IS NULL" : "path IS NULL";
+      const where = kind === "note" ? "kind = 'note' AND path IS NULL AND privacy NOT IN ('confidential','local_only','excluded')" : "path IS NULL";
       for (const { id } of await db.query<{ id: string }>(`SELECT id FROM ${TABLE[kind]} WHERE ${where}`)) {
         await write(db, ref(kind === "note" ? "doc" : kind, id));
       }

@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.2.1 · 2026-12-02
+
+### Seguridad
+- Las notas confidenciales, solo locales o excluidas ya no se guardan en la bóveda, así que ni la IA de la terminal las lee ni se sincronizan a otros dispositivos. Si una nota pasa a uno de esos niveles, se borra su archivo (la nota sigue en Zinc).
+
 ## 0.2.0 · 2026-12-02
 
 ### Añadido

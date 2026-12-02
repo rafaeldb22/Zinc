@@ -5,7 +5,7 @@ import { parseFrontmatter, stringifyFrontmatter } from "../src/core/frontmatter"
 import { createVault, ensureAgentFiles } from "../src/core/vault";
 import { setVaultHook } from "../src/core/vaultHook";
 import { createTask, listTasks, updateTask } from "../src/core/services/tasks";
-import { createDoc, listDocs } from "../src/core/services/documents";
+import { createDoc, getDoc, listDocs, updateDoc } from "../src/core/services/documents";
 import { listProjects } from "../src/core/services/projects";
 import { listGoals } from "../src/core/services/goals";
 
@@ -51,6 +51,18 @@ describe("vault", () => {
     await updateTask(db, t.id, { title: "Comprar pan integral" });
     expect(p.vault.has("Tareas/Comprar pan.md")).toBe(false);
     expect(p.vault.has("Tareas/Comprar pan integral.md")).toBe(true);
+  });
+
+  it("keeps confidential and local-only notes out of the vault", async () => {
+    const { db, p, v } = await setup();
+    await createDoc(db, { title: "Secreto", content: "x", privacy: "confidential" });
+    expect([...p.vault.keys()].some((k) => k.includes("Secreto"))).toBe(false);
+    const d = await createDoc(db, { title: "Diario", content: "y" });
+    expect([...p.vault.keys()].some((k) => k.includes("Diario"))).toBe(true);
+    await updateDoc(db, d.id, { privacy: "local_only" });
+    expect([...p.vault.keys()].some((k) => k.includes("Diario"))).toBe(false);
+    await v.fullSync();
+    expect(await getDoc(db, d.id)).not.toBeNull(); // removing its file must not delete the note
   });
 
   it("applies edits made outside Zinc and drops deleted files", async () => {

@@ -153,7 +153,7 @@ export async function updateDoc(db: Db, id: string, p: DocPatch, actor: Actor = 
   await db.batch(stmts);
   if (textChanged) await afterContentChange(db, id);
   if (textChanged) await audit(db, "document.update", ref("doc", id), undefined, actor);
-  if (cur.kind === "note" && (textChanged || p.folder !== undefined || p.properties)) await vaultWrite(db, ref("doc", id), actor);
+  if (cur.kind === "note" && (textChanged || p.folder !== undefined || p.properties || p.privacy !== undefined)) await vaultWrite(db, ref("doc", id), actor);
   bus.emit("documents");
   return (await getDoc(db, id))!;
 }
