@@ -1,5 +1,10 @@
 # Estado del desarrollo
 
+## 0.3.0 (2026-12-02)
+
+- Verificado: typecheck, 74 pruebas Vitest, 9 pruebas Rust. Probado a mano con una copia de prueba: lista de repos (privados incluidos), detección de copias locales, código, diff en «Cambios», commits, y «Trabajar con IA» abriendo Claude Code en el repo con `--add-dir` a la bóveda.
+- Sin probar a mano: commit/push/pull desde los botones (usan git normal), crear issues, iniciar sesión con token pegado.
+
 ## 0.2.0 (2026-12-02)
 
 - Verificado: `npm run typecheck`, 70 pruebas Vitest, 7 pruebas Rust, instalador NSIS firmado para el actualizador.

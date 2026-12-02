@@ -37,3 +37,10 @@ CSP estricta en `tauri.conf.json`; capacidades de Tauri mínimas (`capabilities/
 ## Notificar un problema
 
 Proyecto personal: abre una incidencia privada con el propietario del repositorio.
+
+## GitHub (0.3)
+
+- El token de GitHub (de `gh auth token` o guardado como `github_token` en el Administrador de credenciales) solo vive en el backend Rust; el frontend nunca lo ve.
+- `gh_api` solo llega a `https://api.github.com` y rechaza rutas con esquema, host, `..` o espacios.
+- Los comandos git se ejecutan sin shell (argumentos separados) y solo en carpetas que son repositorios (`.git`); los mensajes de commit no se interpretan.
+- La IA trabaja en una copia local; nada llega a GitHub hasta que el usuario pulsa Push.

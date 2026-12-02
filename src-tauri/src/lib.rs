@@ -2,6 +2,7 @@ mod access;
 mod ai;
 mod db;
 mod files;
+mod github;
 mod pty;
 mod secrets;
 mod sync;
@@ -48,6 +49,7 @@ pub fn run() {
             app.manage(paths);
             app.manage(Resident(AtomicBool::new(false)));
             app.manage(pty::Ptys::default());
+            app.manage(github::Gh::default());
             app.manage(sync::Sync::default());
             app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
             if let Err(e) = sync::start(app.handle()) {
@@ -91,6 +93,15 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             sync::sync_api,
+            github::gh_api,
+            github::gh_reset,
+            github::git_find_clones,
+            github::git_clone,
+            github::git_status,
+            github::git_diff,
+            github::git_commit,
+            github::git_push,
+            github::git_pull,
             access::pick_files,
             access::pick_folder,
             access::pick_save,

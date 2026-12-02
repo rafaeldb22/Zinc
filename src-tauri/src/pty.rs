@@ -41,14 +41,20 @@ fn utf8_split(buf: &[u8]) -> usize {
 }
 
 #[tauri::command]
-pub fn pty_spawn(ptys: State<Ptys>, paths: State<Paths>, cols: u16, rows: u16, on_data: Channel<String>) -> Result<u32, String> {
+pub fn pty_spawn(ptys: State<Ptys>, paths: State<Paths>, cols: u16, rows: u16, cwd: Option<String>, on_data: Channel<String>) -> Result<u32, String> {
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
     let mut cmd = CommandBuilder::new("powershell.exe");
-    cmd.args(["-NoLogo"]);
-    cmd.cwd(paths.vault());
+    // RemoteSigned for this shell only: npm installs CLIs such as Codex as .ps1 shims, which the default
+    // Windows policy (Restricted) refuses to run. Downloaded unsigned scripts stay blocked.
+    cmd.args(["-NoLogo", "-ExecutionPolicy", "RemoteSigned"]);
+    // A repo folder from the GitHub view, otherwise the vault.
+    let dir = cwd.map(std::path::PathBuf::from).filter(|d| d.is_absolute() && d.is_dir()).unwrap_or_else(|| paths.vault());
+    cmd.cwd(dir);
     cmd.env("TERM", "xterm-256color");
+    // Claude Code started in a repo with `--add-dir <vault>` also reads the vault's CLAUDE.md.
+    cmd.env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1");
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;

@@ -36,7 +36,7 @@ export default function Integrations() {
           <div className="grid grid-cols-2 gap-2">
             <Blocked icon={Mail} title="Gmail" desc="Necesita OAuth y una selección explícita de etiquetas o remitentes: Zinc nunca indexará el buzón completo." />
             <Blocked icon={HardDrive} title="Google Drive" desc="Necesita OAuth. Alternativa disponible: sincroniza Drive para escritorio y conecta esa carpeta como «Carpeta local»." />
-            <Blocked icon={GitBranch} title="GitHub" desc="Disponible por proyecto (pestaña GitHub) para repositorios públicos. Los privados necesitan un token (pendiente)." />
+            <Blocked icon={GitBranch} title="GitHub" desc="Sección GitHub de la barra lateral: tus repositorios (también los privados) con tu sesión de GitHub CLI, y la IA trabajando en ellos desde la terminal." />
           </div>
           <p className="text-[11px] text-faint mt-2 flex items-center gap-1"><Info size={11} aria-hidden />Los detalles y requisitos están en DEVELOPMENT_STATUS.md.</p>
         </section>

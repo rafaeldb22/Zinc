@@ -140,3 +140,17 @@ input, textarea, select { font: inherit; color: inherit; }
 
 /* Drop zones highlighted while a pointer drag hovers them */
 [data-drop][data-over] { outline: 1.5px dashed var(--z-accent); outline-offset: -2px; background: var(--z-selection); }
+
+/* Title bar: the logo floats and the name waves, always, on a 4 s cycle (as Oganesson's title).
+   Transform/filter only, so it stays on the compositor; paused when the window is blurred. */
+@keyframes z-logo-float { 0%, 100% { transform: translateY(0) rotate(0deg); } 25% { transform: translateY(-1.5px) rotate(-6deg); } 50% { transform: translateY(0) rotate(0deg); } 75% { transform: translateY(1px) rotate(6deg); } }
+@keyframes z-letter-wave {
+  0%, 100% { transform: translateY(0) rotate(0deg); color: var(--z-fg); }
+  25% { transform: translateY(-2px) rotate(-3deg); color: color-mix(in srgb, var(--z-accent) 60%, var(--z-fg)); }
+  50% { transform: translateY(0) rotate(0deg); color: var(--z-fg); }
+  75% { transform: translateY(1.5px) rotate(3deg); }
+}
+.z-logo { animation: z-logo-float 4s ease-in-out infinite; transform-origin: 50% 55%; }
+.z-wave > span { display: inline-block; animation: z-letter-wave 4s ease-in-out infinite; }
+.z-titlebar[data-blur] .z-logo, .z-titlebar[data-blur] .z-wave > span { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .z-logo, .z-wave > span { animation: none; } }

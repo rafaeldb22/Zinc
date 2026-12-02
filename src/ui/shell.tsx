@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   House, Inbox, Brain, Network, Library, NotebookPen, CalendarDays, SquareCheck, FolderKanban, Target, SquareTerminal, Workflow, Plug,
-  ChartColumn, Settings, ChevronLeft, Search, Bell, PanelLeft, type LucideIcon,
+  ChartColumn, Settings, ChevronLeft, Search, Bell, PanelLeft, type LucideIcon, FolderGit2,
 } from "lucide-react";
 import { app } from "../app";
 import { listNotifications, markNotificationsRead, addInbox } from "../core/services/personal";
@@ -22,6 +22,7 @@ export const NAV: { view: View; label: string; icon: LucideIcon; key?: string; g
   { view: "graph", label: "Grafo", icon: Network, key: "4" },
   { view: "tasks", label: "Tareas", icon: SquareCheck, key: "5" },
   { view: "projects", label: "Proyectos", icon: FolderKanban, key: "6" },
+  { view: "github", label: "GitHub", icon: FolderGit2 },
   { view: "goals", label: "Objetivos", icon: Target, key: "7" },
   { view: "calendar", label: "Actividad", icon: CalendarDays, key: "8" },
   { view: "inbox", label: "Bandeja de entrada", icon: Inbox, key: "9" },

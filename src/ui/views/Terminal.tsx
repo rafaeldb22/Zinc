@@ -22,11 +22,16 @@ const MODEL_HINTS: Record<Tool, string[]> = { claude: ["opus", "sonnet", "haiku"
 const pref = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
 
-/** The command typed into the shell. Model names are user input: only allow CLI-safe characters. */
-export function launchCommand(tool: Tool, model: string): string {
+/**
+ * The command typed into the shell. Model names are user input: only allow CLI-safe characters.
+ * `addDir` (the vault, when working in a repo) gives Claude access to it and, with the env set by pty.rs, its CLAUDE.md.
+ */
+export function launchCommand(tool: Tool, model: string, addDir?: string): string {
   const m = model.trim();
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
-  return tool === "claude" ? `claude${m ? ` --model ${m}` : ""}` : `codex${m ? ` -m ${m}` : ""}`;
+  if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
+  if (tool === "codex") return `codex${m ? ` -m ${m}` : ""}`;
+  return `claude${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}`;
 }
 
 function theme() {
@@ -44,22 +49,27 @@ export default function Terminal({ active }: { active: boolean }) {
   const [tool, setTool] = useState<Tool>(() => pref("zinc.term.tool", "claude") as Tool);
   const [model, setModel] = useState(() => pref(`zinc.term.model.${pref("zinc.term.tool", "claude")}`, ""));
   const [running, setRunning] = useState<Tool | null>(null);
+  const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
+  const cwdRef = useRef<string | null>(null);
+  const current = useRef<Channel<string> | null>(null);
   const route = useUi((s) => s.route);
   const vaultDir = useData(() => app.platform.vaultDir(), []);
 
-  const spawn = async () => {
+  const spawn = async (dir: string | null = null) => {
     const t = term.current!;
     if (pty.current !== null) await invoke("pty_kill", { id: pty.current }).catch(() => {});
     t.reset();
     const ch = new Channel<string>();
-    ch.onmessage = (d) => t.write(d);
-    pty.current = await invoke<number>("pty_spawn", { cols: t.cols, rows: t.rows, onData: ch });
+    current.current = ch;
+    ch.onmessage = (d) => { if (current.current === ch) t.write(d); };
+    pty.current = await invoke<number>("pty_spawn", { cols: t.cols, rows: t.rows, cwd: dir, onData: ch });
+    cwdRef.current = dir; setCwd(dir);
     setRunning(null);
   };
 
   const launch = async (which: Tool = tool, m: string = model) => {
     try {
-      const cmd = launchCommand(which, m);
+      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined);
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
       setRunning(which);
@@ -102,9 +112,21 @@ export default function Terminal({ active }: { active: boolean }) {
   useEffect(() => { if (active) { requestAnimationFrame(() => { fit.current?.fit(); term.current?.focus(); }); } }, [active]);
   // The command palette can ask for a tool: «Abrir Claude Code en la terminal».
   useEffect(() => {
-    if (route.view === "terminal" && (route.arg === "claude" || route.arg === "codex")) {
+    if (route.view !== "terminal") return;
+    if (route.arg === "claude" || route.arg === "codex") {
       setTool(route.arg);
       void launch(route.arg, pref(`zinc.term.model.${route.arg}`, ""));
+    } else if (route.arg === "repo" && route.id) {
+      // «Trabajar con IA» from the GitHub view. Already there with the AI running: keep that session.
+      if (cwdRef.current === route.id && running) return;
+      const dir = route.id;
+      void spawn(dir).then(() => launch()).catch(reportError);
+    } else if (route.arg === "gh-login") {
+      void (async () => {
+        if (pty.current === null) await spawn();
+        await invoke("pty_write", { id: pty.current, data: "gh auth login --web -h github.com\r" });
+        term.current?.focus();
+      })().catch(reportError);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
@@ -124,16 +146,21 @@ export default function Terminal({ active }: { active: boolean }) {
           <datalist id={`models-${tool}`}>{MODEL_HINTS[tool].map((m) => <option key={m} value={m} />)}</datalist>
         </label>
         <Button size="sm" variant="primary" icon={Play} onClick={() => void launch()}>Iniciar {TOOL_LABEL[tool]}</Button>
-        {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" />{TOOL_LABEL[running]} en marcha</span>}
+        {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" />{TOOL_LABEL[running]} en marcha</span>}
         <div className="ml-auto flex items-center gap-1">
-          <span className="text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>
-          <IconButton icon={FolderOpen} label="Abrir la carpeta de la bóveda" onClick={() => vaultDir.data && void openPath(vaultDir.data).catch(reportError)} />
-          <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn().catch(reportError)} />
+          {cwd ? (
+            <>
+              <span className="text-[11px] text-faint truncate max-w-[200px]" title={cwd}>Repositorio: {cwd.split(/[\\/]/).pop()}</span>
+              <Button size="sm" onClick={() => void spawn().catch(reportError)}>Volver a la bóveda</Button>
+            </>
+          ) : <span className="text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
+          <IconButton icon={FolderOpen} label="Abrir la carpeta" onClick={() => { const d = cwd ?? vaultDir.data; if (d) void openPath(d).catch(reportError); }} />
+          <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
         </div>
       </div>
       <div ref={host} className="flex-1 min-h-0" onMouseDown={() => term.current?.focus()} />
       <div className="h-7 shrink-0 flex items-center gap-2 px-3 border-t border-line text-[11px] text-faint bg-bg">
-        Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.
+        {cwd ? <>Trabajando en <code className="text-muted">{cwd}</code>: la IA cambia el repositorio y sigue guardando notas y tareas en la bóveda. Revisa los cambios en GitHub → Cambios.</> : <>Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.</>}
       </div>
     </div>
   );

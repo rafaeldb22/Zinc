@@ -3,7 +3,7 @@ import { create } from "zustand";
 
 export type View =
   | "terminal" | "home" | "inbox" | "brain" | "graph" | "library" | "notes" | "calendar" | "tasks" | "projects"
-  | "goals" | "assistant" | "automations" | "integrations" | "stats" | "settings";
+  | "goals" | "github" | "assistant" | "automations" | "integrations" | "stats" | "settings";
 export interface Route { view: View; id?: string; arg?: string }
 
 export interface Toast { id: number; text: string; level: "info" | "error" | "success" }

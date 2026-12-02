@@ -138,5 +138,8 @@ describe("terminal launch command", () => {
     expect(launchCommand("claude", "opus")).toBe("claude --model opus");
     expect(launchCommand("codex", "o4-mini")).toBe("codex -m o4-mini");
     expect(() => launchCommand("claude", "opus; rm -rf /")).toThrow();
+    expect(launchCommand("claude", "", "C:\\Users\\a b\\vault")).toBe("claude --add-dir 'C:\\Users\\a b\\vault'");
+    expect(launchCommand("codex", "", "C:\\v")).toBe("codex");
+    expect(() => launchCommand("claude", "", "C:\\it's")).toThrow();
   });
 });

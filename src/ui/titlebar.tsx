@@ -69,8 +69,11 @@ export function TitleBar() {
   return (
     <header data-tauri-drag-region data-blur={focused ? undefined : ""} className="z-titlebar flex items-center h-9 shrink-0 bg-titlebar border-b border-line select-none">
       <div data-tauri-drag-region className="flex items-center gap-2 pl-3 pr-2">
-        <img src="/zinc.svg" alt="" className="h-4 w-4 pointer-events-none" />
-        <span data-tauri-drag-region className="text-[12.5px] font-semibold tracking-wide text-fg">Zinc</span>
+        <img src="/zinc.svg" alt="" className="z-logo h-4 w-4 pointer-events-none" />
+        {/* A slow wave across the name, like Oganesson's title: each letter a little behind the previous one. */}
+        <span data-tauri-drag-region aria-label="Zinc" className="z-wave text-[12.5px] font-semibold tracking-wide text-fg">
+          {[..."Zinc"].map((c, i) => <span key={i} aria-hidden style={{ animationDelay: `${i * -0.45}s` }}>{c}</span>)}
+        </span>
       </div>
       <IconButton icon={ChevronLeft} label="Atrás (Alt+←)" disabled={!back.length} onClick={goBack} className="h-6 w-6" />
       <IconButton icon={ChevronRight} label="Adelante (Alt+→)" disabled={!forward.length} onClick={goForward} className="h-6 w-6" />

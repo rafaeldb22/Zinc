@@ -70,7 +70,7 @@ function ProjectModal({ project, onClose, onSaved }: { project?: Project; onClos
           <Field label="Inicio"><Input type="date" value={p.start_date ?? ""} onChange={(e) => setP({ ...p, start_date: e.target.value || null })} /></Field>
           <Field label="Fecha objetivo"><Input type="date" value={p.due_date ?? ""} onChange={(e) => setP({ ...p, due_date: e.target.value || null })} /></Field>
         </div>
-        <Field label="Repositorio de GitHub (opcional)" hint="Solo lectura de la API pública. Repos privados: pendiente de token (ver documentación)."><Input value={p.repo_url ?? ""} placeholder="https://github.com/usuario/repo" onChange={(e) => setP({ ...p, repo_url: e.target.value.trim() || null })} /></Field>
+        <Field label="Repositorio de GitHub (opcional)" hint="Se abre completo (código, cambios, issues…) en la sección GitHub."><Input value={p.repo_url ?? ""} placeholder="https://github.com/usuario/repo" onChange={(e) => setP({ ...p, repo_url: e.target.value.trim() || null })} /></Field>
         <Field label="Descripción"><TextArea rows={3} value={p.description ?? ""} onChange={(e) => setP({ ...p, description: e.target.value })} /></Field>
       </div>
     </Modal>
@@ -154,7 +154,10 @@ function ProjectDetail({ id, onBack }: { id: string; onBack: () => void }) {
         {tab === "github" && (
           <div className="max-w-3xl space-y-3">
             <div className="flex items-center gap-2"><GitBranch size={14} aria-hidden /><span className="text-[13px]">{project.repo_url}</span>
-              <Button size="sm" icon={RefreshCw} className="ml-auto" disabled={ghBusy} onClick={() => void loadGh()}>{ghBusy ? "Cargando…" : "Actualizar"}</Button></div>
+              <Button size="sm" icon={RefreshCw} className="ml-auto" disabled={ghBusy} onClick={() => void loadGh()}>{ghBusy ? "Cargando…" : "Actualizar"}</Button>
+              {/github\.com\/[\w.-]+\/[\w.-]+/.test(project.repo_url ?? "") && (
+                <Button size="sm" variant="primary" onClick={() => useUi.getState().go({ view: "github", arg: project.repo_url!.replace(/^https:\/\/github\.com\//, "").replace(/\.git$|\/$/g, "") })}>Abrir en GitHub</Button>
+              )}</div>
             {gh?.error && <p className="text-xs text-danger">{gh.error}</p>}
             {gh?.repo && <p className="text-xs text-muted">{String(gh.repo.description ?? "")} · ★ {String(gh.repo.stargazers_count ?? 0)} · última actualización {fmtDate(String(gh.repo.pushed_at ?? ""))}</p>}
             {gh && !gh.error && ([["Issues abiertas", gh.issues], ["Pull requests abiertas", gh.pulls]] as const).map(([title, list]) => (

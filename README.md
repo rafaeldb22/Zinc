@@ -10,6 +10,7 @@ Segundo cerebro para Windows con **una terminal de IA dentro**. Estética de Obs
 
 - **Terminal IA**: una terminal real abierta en tu bóveda donde arrancas **Claude Code** o **Codex** con tu propia suscripción (sin claves de API). La IA guarda sola el conocimiento en notas y crea tareas, proyectos y objetivos, para no tener que releer conversaciones.
 - **Bóveda Markdown como Obsidian**: cada nota, tarea, proyecto y objetivo es un archivo `.md` con cabecera YAML. Puedes abrir la misma carpeta con Obsidian.
+- **GitHub integrado**: tus repos como en github.com (código, commits, issues, PRs, releases) y un botón para que la IA trabaje en ellos; ves sus cambios en directo y haces commit y push sin salir de Zinc.
 - **Grafo de conocimiento** con `[[enlaces]]`, etiquetas y comunidades.
 - **Actividad**: un calendario que muestra lo que se hizo cada día.
 - **Sincronización por wifi** entre tus dispositivos con Syncthing incluido (directa, cifrada, sin servidores).
@@ -23,6 +24,9 @@ Segundo cerebro para Windows con **una terminal de IA dentro**. Estética de Obs
 <tr>
 <td><img src="docs/screenshots/tareas.png" alt="Tareas"><br><sub><b>Tareas</b> — con estado, prioridad y fecha; la IA las crea desde la terminal.</sub></td>
 <td><img src="docs/screenshots/proyectos.png" alt="Proyectos"><br><sub><b>Proyectos</b> — progreso según sus tareas.</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/github.png" alt="GitHub"><br><sub><b>GitHub</b> — la IA cambia el repo desde la terminal y aquí ves cada diff antes de hacer commit y push.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/actividad.png" alt="Actividad"><br><sub><b>Actividad</b> — qué se hizo cada día, sin releer conversaciones.</sub></td>

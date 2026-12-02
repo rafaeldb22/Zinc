@@ -18,6 +18,7 @@ const views: Record<Exclude<View, "terminal">, React.LazyExoticComponent<React.C
   tasks: lazy(() => import("./views/Tasks")),
   projects: lazy(() => import("./views/Projects")),
   goals: lazy(() => import("./views/Goals")),
+  github: lazy(() => import("./views/GitHub")),
   assistant: lazy(() => import("./views/Assistant")),
   automations: lazy(() => import("./views/Automations")),
   integrations: lazy(() => import("./views/Integrations")),
@@ -63,7 +64,7 @@ export function App() {
             <Terminal active={view === "terminal"} />
             {V && <div key={view} className="z-view flex-1 min-h-0 flex flex-col"><Suspense fallback={<div className="p-6 text-muted">Cargando…</div>}><V /></Suspense></div>}
           </main>
-          {view !== "terminal" && <RightPanelHost />}
+          {view !== "terminal" && view !== "github" && <RightPanelHost />}
         </div>
       </div>
       <CommandPalette />

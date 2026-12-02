@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.3.0 · 2026-12-02
+
+### Añadido
+- **GitHub dentro de Zinc**: tus repositorios (también los privados) con tu sesión de GitHub CLI o un token guardado en el Administrador de credenciales. Código con README, commits con su diff, issues (y crear nuevas), pull requests y releases.
+- **Trabajar con IA en un repo**: clona el repositorio (o usa la copia que ya tengas) y abre la terminal allí con Claude Code, que sigue teniendo acceso a la bóveda y a su `CLAUDE.md`. La pestaña «Cambios» muestra en directo lo que cambia la IA, con botones Commit, Push y Pull.
+- El logo y el nombre de la barra superior se mueven en una ola lenta, como el título de Oganesson.
+
+### Arreglado
+- Codex no arrancaba en la terminal: Windows bloquea por defecto los scripts de PowerShell con los que npm instala Codex. La terminal de Zinc ahora los permite solo para sí misma (RemoteSigned), sin cambiar la configuración del sistema.
+
 ## 0.2.1 · 2026-12-02
 
 ### Seguridad
