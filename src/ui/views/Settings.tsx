@@ -1,0 +1,357 @@
+import { useEffect, useState } from "react";
+import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X } from "lucide-react";
+import { app } from "../../app";
+import { loadAiConfig, loadBudget, loadPricing } from "../../ai/client";
+import { makeProvider } from "../../ai/providers";
+import { DEFAULT_BUDGET, MODE_LABEL, PROVIDER_NAME, TASK_LABEL, type AiConfig, type AiMode, type AiTask, type BudgetConfig, type Pricing, type ProviderId } from "../../ai/types";
+import { getSetting, setSetting, resetSettings } from "../../core/services/settings";
+import { createBackup, verifyBackup, restoreBackup, exportJson, exportMarkdown, exportTasksCsv, exportCalendarIcs } from "../../core/backup";
+import { SCHEMA_VERSION } from "../../core/db/migrations";
+import { useData } from "../hooks";
+import { reportError, useUi } from "../store";
+import { Badge, Button, confirmDialog, cx, Field, Header, Input, Segmented, Select, Toggle, fmtDate } from "../kit";
+import { currentTheme, setTheme, type ThemePref } from "../theme";
+import { PRIVACY_LABEL } from "./Notes";
+import type { Privacy } from "../../core/services/documents";
+
+type Tab = "general" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "about";
+const TABS: { id: Tab; label: string; icon: typeof Cog }[] = [
+  { id: "general", label: "General", icon: Cog }, { id: "ai", label: "Inteligencia artificial", icon: Cpu }, { id: "budget", label: "Presupuestos y uso", icon: Wallet },
+  { id: "privacy", label: "Privacidad", icon: Shield }, { id: "data", label: "Datos y copias", icon: HardDrive }, { id: "shortcuts", label: "Atajos de teclado", icon: Keyboard }, { id: "about", label: "Acerca de", icon: Info },
+];
+
+export default function Settings() {
+  const { route } = useUi();
+  const [tab, setTab] = useState<Tab>((route.arg as Tab) || "general");
+  useEffect(() => { if (route.arg) setTab(route.arg as Tab); }, [route.arg]);
+  return (
+    <div className="flex h-full min-h-0">
+      <nav className="w-52 shrink-0 border-r border-line bg-sidebar p-1.5" aria-label="Secciones de configuración">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" onClick={() => setTab(t.id)} className={cx("flex items-center gap-2 w-full h-7 px-2.5 rounded-z text-[13px] text-left", tab === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg")}>
+            <t.icon size={14} strokeWidth={1.75} aria-hidden />{t.label}
+          </button>
+        ))}
+      </nav>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <Header title={TABS.find((t) => t.id === tab)!.label} />
+        <div className="flex-1 overflow-auto"><div className="max-w-3xl p-5 space-y-6">
+          {tab === "general" && <General />}
+          {tab === "ai" && <AiSettings />}
+          {tab === "budget" && <Budget />}
+          {tab === "privacy" && <Privacy />}
+          {tab === "data" && <Data />}
+          {tab === "shortcuts" && <Shortcuts />}
+          {tab === "about" && <About />}
+        </div></div>
+      </div>
+    </div>
+  );
+}
+
+function Group({ title, children, desc }: { title: string; desc?: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <div><h2 className="text-[13px] font-semibold">{title}</h2>{desc && <p className="text-xs text-muted mt-0.5">{desc}</p>}</div>
+      <div className="space-y-3">{children}</div>
+    </section>
+  );
+}
+
+function useSetting<T>(key: string, fallback: T): [T, (v: T) => void] {
+  const d = useData(() => getSetting(app.db, key, fallback), ["settings"], [key]);
+  return [d.data ?? fallback, (v: T) => void setSetting(app.db, key, v).catch(reportError)];
+}
+
+function General() {
+  const [theme, setT] = useState<ThemePref>(currentTheme());
+  const [resident, setResident] = useSetting("automations.resident", false);
+  return (
+    <>
+      <Group title="Apariencia">
+        <Segmented value={theme} onChange={(v) => { setT(v); setTheme(v); }} options={[{ value: "dark", label: "Oscuro" }, { value: "light", label: "Claro" }, { value: "system", label: "Sistema" }]} />
+      </Group>
+      <Group title="Ejecución en segundo plano" desc="Si está activado, cerrar la ventana la oculta en la bandeja del sistema y las automatizaciones siguen funcionando. Para salir del todo usa «Salir» en el icono de la bandeja.">
+        <Toggle checked={resident} onChange={(v) => { setResident(v); void app.platform.setResident(v).catch(reportError); }} label="Mantener Zinc en la bandeja al cerrar la ventana" />
+      </Group>
+      <Group title="Idioma"><p className="text-xs text-muted">Español. Los textos de la interfaz están centralizados para facilitar futuras traducciones.</p></Group>
+    </>
+  );
+}
+
+function AiSettings() {
+  const toast = useUi((s) => s.toast);
+  const cfgQ = useData(() => loadAiConfig(app.db), ["settings"]);
+  const keys = useData(async () => Object.fromEntries(await Promise.all((["gemini", "anthropic", "openai"] as ProviderId[]).map(async (p) => [p, await app.platform.secretHas(`ai.${p}`).catch(() => false)]))) as Record<string, boolean>, ["settings"]);
+  const [autoEnrich, setAutoEnrich] = useSetting("ai.autoEnrich", false);
+  const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState<string | null>(null);
+  const cfg = cfgQ.data;
+  if (!cfg) return null;
+  const save = async (c: AiConfig) => { await setSetting(app.db, "ai.config", c).catch(reportError); };
+  const setProv = (p: ProviderId, patch: Partial<AiConfig["providers"][ProviderId]>) => void save({ ...cfg, providers: { ...cfg.providers, [p]: { ...cfg.providers[p], ...patch } } });
+  const saveKey = async (p: ProviderId) => {
+    const k = keyDraft[p]?.trim();
+    if (!k) return;
+    try { await app.platform.secretSet(`ai.${p}`, k); setKeyDraft((d) => ({ ...d, [p]: "" })); setProv(p, { enabled: true }); toast("Clave guardada en el Administrador de credenciales de Windows", "success"); keys.reload(); } catch (e) { reportError(e); }
+  };
+  const loadModels = async (p: ProviderId) => {
+    setLoading(p);
+    try {
+      const list = await makeProvider(app.platform, p, cfg.providers[p].baseUrl).listModels();
+      const models = list.filter((m) => !m.embedding).map((m) => m.id);
+      const emb = list.filter((m) => m.embedding).map((m) => m.id);
+      await save({ ...cfg, providers: { ...cfg.providers, [p]: { ...cfg.providers[p], models, defaultModel: cfg.providers[p].defaultModel && models.includes(cfg.providers[p].defaultModel!) ? cfg.providers[p].defaultModel : undefined } } });
+      await setSetting(app.db, `ai.embedModels.${p}`, emb);
+      toast(`${PROVIDER_NAME[p]}: ${models.length} modelos disponibles`, "success");
+    } catch (e) { reportError(e); } finally { setLoading(null); }
+  };
+  const allModels = (Object.keys(cfg.providers) as ProviderId[]).flatMap((p) => cfg.providers[p].models.map((m) => ({ p, m })));
+
+  return (
+    <>
+      <Group title="Modo de funcionamiento" desc="El enrutador elige proveedor y modelo según este modo, la tarea, la privacidad del contexto y el presupuesto.">
+        <Select value={cfg.mode} onChange={(e) => void save({ ...cfg, mode: e.target.value as AiMode })} className="w-72">
+          {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </Select>
+        <p className="text-[11px] text-faint">{{ free: "Solo proveedores sin coste: Ollama local y Gemini en nivel gratuito. Nunca se hacen llamadas de pago.", balanced: "Modelos económicos para tareas sencillas y modelos mejores para análisis, dentro del presupuesto.", quality: "Prioriza el mejor modelo disponible dentro del presupuesto.", private: "Solo Ollama en este equipo. Ningún dato sale del ordenador." }[cfg.mode]}</p>
+      </Group>
+      {(Object.keys(cfg.providers) as ProviderId[]).map((p) => {
+        const pc = cfg.providers[p];
+        return (
+          <Group key={p} title={PROVIDER_NAME[p]}>
+            <div className="rounded-z border border-line p-3 space-y-3">
+              <div className="flex items-center gap-3">
+                <Toggle checked={pc.enabled} onChange={(v) => setProv(p, { enabled: v })} label="Activado" />
+                {p !== "ollama" && (keys.data?.[p] ? <Badge tone="ok">Clave guardada</Badge> : <Badge>Sin clave</Badge>)}
+                <Button size="sm" icon={RefreshCw} className="ml-auto" disabled={loading === p || (p !== "ollama" && !keys.data?.[p])} onClick={() => void loadModels(p)}>{loading === p ? "Comprobando…" : "Comprobar conexión y cargar modelos"}</Button>
+              </div>
+              {p !== "ollama" ? (
+                <div className="flex gap-2">
+                  <Input type="password" autoComplete="off" value={keyDraft[p] ?? ""} onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))} placeholder={keys.data?.[p] ? "Sustituir la clave API…" : "Pega tu clave API"} aria-label={`Clave API de ${PROVIDER_NAME[p]}`} />
+                  <Button icon={KeyRound} onClick={() => void saveKey(p)} disabled={!keyDraft[p]?.trim()}>Guardar</Button>
+                  {keys.data?.[p] && <Button variant="danger" icon={Trash2} onClick={async () => { if (await confirmDialog(`¿Eliminar la clave de ${PROVIDER_NAME[p]} del Administrador de credenciales?`)) { await app.platform.secretDelete(`ai.${p}`).catch(reportError); setProv(p, { enabled: false }); keys.reload(); } }}>Eliminar</Button>}
+                </div>
+              ) : (
+                <Field label="URL local de Ollama" hint="Solo se admite localhost con puerto explícito.">
+                  <Input defaultValue={pc.baseUrl} onBlur={(e) => setProv(p, { baseUrl: e.target.value.trim() || "http://localhost:11434" })} />
+                </Field>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Modelo por defecto" hint={pc.models.length ? `${pc.models.length} modelos en la lista` : "Pulsa «Comprobar conexión» para obtener los modelos reales del proveedor."}>
+                  <Select value={pc.defaultModel ?? ""} onChange={(e) => setProv(p, { defaultModel: e.target.value || undefined })} disabled={!pc.models.length}>
+                    <option value="">Automático</option>{pc.models.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Prioridad (menor = preferido)"><Input type="number" min={0} max={9} value={pc.priority} onChange={(e) => setProv(p, { priority: Number(e.target.value) })} /></Field>
+              </div>
+              {p === "gemini" && <Toggle checked={!!pc.freeTier} onChange={(v) => setProv(p, { freeTier: v })} label="Uso el nivel gratuito de Gemini (las llamadas se contabilizan como coste 0; desactívalo si tu proyecto tiene facturación)" />}
+            </div>
+          </Group>
+        );
+      })}
+      <Group title="Modelos por tarea" desc="Opcional. Si no eliges nada, el enrutador decide automáticamente.">
+        <div className="grid grid-cols-2 gap-3">
+          {(Object.keys(TASK_LABEL) as AiTask[]).filter((t) => t !== "embedding").map((t) => (
+            <Field key={t} label={TASK_LABEL[t]}>
+              <Select value={cfg.taskModels[t] ? `${cfg.taskModels[t]!.provider}|${cfg.taskModels[t]!.model}` : ""} onChange={(e) => { const [p, m] = e.target.value.split("|"); const tm = { ...cfg.taskModels }; if (p && m) tm[t] = { provider: p as ProviderId, model: m }; else delete tm[t]; void save({ ...cfg, taskModels: tm }); }}>
+                <option value="">Automático</option>{allModels.map(({ p, m }) => <option key={`${p}|${m}`} value={`${p}|${m}`}>{PROVIDER_NAME[p]} · {m}</option>)}
+              </Select>
+            </Field>
+          ))}
+        </div>
+      </Group>
+      <EmbeddingSettings cfg={cfg} save={save} />
+      <Group title="Análisis automático">
+        <Toggle checked={autoEnrich} onChange={setAutoEnrich} label="Analizar con IA los documentos al importarlos (resumen, etiquetas y conceptos sugeridos)" />
+        <p className="text-[11px] text-faint">Respeta la privacidad de cada documento y el presupuesto. Desactivado por defecto.</p>
+      </Group>
+    </>
+  );
+}
+
+function EmbeddingSettings({ cfg, save }: { cfg: AiConfig; save: (c: AiConfig) => Promise<void> }) {
+  const p = cfg.embeddings.provider;
+  const models = useData(async () => (p === "none" ? [] : await getSetting<string[]>(app.db, `ai.embedModels.${p}`, [])), ["settings"], [p]);
+  return (
+    <Group title="Búsqueda semántica (embeddings)" desc="Mejora la recuperación de contexto. Con Ollama todo se calcula en local. Sin embeddings, Zinc usa búsqueda de texto completo y el grafo.">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Proveedor"><Select value={p} onChange={(e) => void save({ ...cfg, embeddings: { provider: e.target.value as ProviderId | "none" } })}>
+          <option value="none">Desactivado</option>{(Object.keys(cfg.providers) as ProviderId[]).map((x) => <option key={x} value={x}>{PROVIDER_NAME[x]}</option>)}
+        </Select></Field>
+        <Field label="Modelo" hint={p !== "none" && !models.data?.length ? "Carga los modelos del proveedor o escribe el nombre exacto." : undefined}>
+          {models.data?.length ? (
+            <Select value={cfg.embeddings.model ?? ""} onChange={(e) => void save({ ...cfg, embeddings: { ...cfg.embeddings, model: e.target.value || undefined } })} disabled={p === "none"}>
+              <option value="">Elige un modelo</option>{models.data.map((m) => <option key={m} value={m}>{m}</option>)}
+            </Select>
+          ) : <Input disabled={p === "none"} defaultValue={cfg.embeddings.model ?? ""} onBlur={(e) => void save({ ...cfg, embeddings: { ...cfg.embeddings, model: e.target.value.trim() || undefined } })} />}
+        </Field>
+      </div>
+    </Group>
+  );
+}
+
+function Budget() {
+  const b = useData(() => loadBudget(app.db), ["settings"]);
+  const pricing = useData(() => loadPricing(app.db), ["settings"]);
+  const usage = useData(() => app.db.query<{ provider: string; model: string; n: number; usd: number; tin: number; tout: number; errors: number }>(
+    `SELECT provider, model, count(*) AS n, sum(cost_usd) AS usd, sum(coalesce(input_tokens,0)) AS tin, sum(coalesce(output_tokens,0)) AS tout, sum(result <> 'ok') AS errors
+     FROM ai_usage WHERE created_at >= date('now','start of month') GROUP BY provider, model ORDER BY usd DESC, n DESC`), ["ai", "settings"]);
+  const [newKey, setNewKey] = useState("");
+  if (!b.data || !pricing.data) return null;
+  const budget = b.data;
+  const save = (p: Partial<BudgetConfig>) => void setSetting(app.db, "ai.budget", { ...budget, ...p }).catch(reportError);
+  const savePricing = (p: Pricing) => void setSetting(app.db, "ai.pricing", p).catch(reportError);
+  const num = (v: string) => Math.max(0, Number(v) || 0);
+  return (
+    <>
+      <Group title="Límites de gasto (USD)" desc="El presupuesto empieza en 0: ninguna llamada de pago se realiza hasta que configures un límite. Las llamadas con precio desconocido se rechazan.">
+        <div className="grid grid-cols-3 gap-3">
+          <Field label="Diario"><Input type="number" min={0} step={0.01} defaultValue={budget.dailyUsd} onBlur={(e) => save({ dailyUsd: num(e.target.value) })} /></Field>
+          <Field label="Semanal"><Input type="number" min={0} step={0.01} defaultValue={budget.weeklyUsd} onBlur={(e) => save({ weeklyUsd: num(e.target.value) })} /></Field>
+          <Field label="Mensual"><Input type="number" min={0} step={0.01} defaultValue={budget.monthlyUsd} onBlur={(e) => save({ monthlyUsd: num(e.target.value) })} /></Field>
+          <Field label="Máx. peticiones al día"><Input type="number" min={0} defaultValue={budget.maxRequestsPerDay} onBlur={(e) => save({ maxRequestsPerDay: num(e.target.value) })} /></Field>
+          <Field label="Pedir confirmación por encima de"><Input type="number" min={0} step={0.01} defaultValue={budget.confirmAboveUsd} onBlur={(e) => save({ confirmAboveUsd: num(e.target.value) })} /></Field>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          {(["gemini", "anthropic", "openai"] as ProviderId[]).map((p) => (
+            <Field key={p} label={`Límite mensual ${PROVIDER_NAME[p]}`} hint="Vacío = solo límites globales">
+              <Input type="number" min={0} step={0.01} defaultValue={budget.perProviderMonthlyUsd[p] ?? ""} onBlur={(e) => { const m = { ...budget.perProviderMonthlyUsd }; if (e.target.value === "") delete m[p]; else m[p] = num(e.target.value); save({ perProviderMonthlyUsd: m }); }} />
+            </Field>
+          ))}
+        </div>
+        <Button size="sm" icon={RotateCcw} onClick={async () => { if (await confirmDialog("¿Restablecer los límites a cero?", { danger: false })) save(DEFAULT_BUDGET); }}>Restablecer a cero</Button>
+      </Group>
+      <Group title="Precios por modelo (USD por millón de tokens)" desc="Introduce los precios oficiales vigentes. Zinc no incluye precios fijos porque cambian con frecuencia.">
+        <table className="w-full text-xs">
+          <thead className="text-faint text-left"><tr><th className="font-normal pb-1">Proveedor/modelo</th><th className="font-normal">Entrada</th><th className="font-normal">Salida</th><th /></tr></thead>
+          <tbody>
+            {Object.entries(pricing.data).map(([k, v]) => (
+              <tr key={k}>
+                <td className="py-0.5 pr-2 font-mono">{k}</td>
+                <td><Input type="number" min={0} step={0.01} defaultValue={v.input} onBlur={(e) => savePricing({ ...pricing.data!, [k]: { ...v, input: num(e.target.value) } })} /></td>
+                <td><Input type="number" min={0} step={0.01} defaultValue={v.output} onBlur={(e) => savePricing({ ...pricing.data!, [k]: { ...v, output: num(e.target.value) } })} /></td>
+                <td><button type="button" aria-label={`Quitar precio de ${k}`} className="px-2 text-faint hover:text-fg" onClick={() => { const n = { ...pricing.data! }; delete n[k]; savePricing(n); }}><X size={13} /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (/^(gemini|anthropic|openai)\/.+/.test(newKey.trim())) { savePricing({ ...pricing.data!, [newKey.trim()]: { input: 0, output: 0 } }); setNewKey(""); } }}>
+          <Input value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder="proveedor/modelo, p. ej. openai/<nombre-del-modelo>" className="font-mono" />
+          <Button type="submit" icon={Plus}>Añadir</Button>
+        </form>
+      </Group>
+      <Group title="Uso este mes">
+        {!usage.data?.length ? <p className="text-xs text-muted">Sin llamadas registradas este mes.</p> : (
+          <table className="w-full text-xs">
+            <thead className="text-faint text-left"><tr><th className="font-normal pb-1">Proveedor · modelo</th><th className="font-normal">Llamadas</th><th className="font-normal">Tokens (ent./sal.)</th><th className="font-normal">Errores</th><th className="font-normal text-right">Coste</th></tr></thead>
+            <tbody>{usage.data.map((u) => <tr key={`${u.provider}${u.model}`} className="border-t border-line"><td className="py-1">{PROVIDER_NAME[u.provider as ProviderId] ?? u.provider} · {u.model}</td><td>{u.n}</td><td>{u.tin.toLocaleString("es-ES")} / {u.tout.toLocaleString("es-ES")}</td><td>{u.errors}</td><td className="text-right">{u.usd.toFixed(4)} USD</td></tr>)}</tbody>
+          </table>
+        )}
+      </Group>
+    </>
+  );
+}
+
+function Privacy() {
+  const cfg = useData(() => loadAiConfig(app.db), ["settings"]);
+  const [journal, setJournal] = useSetting<Privacy>("privacy.journal", "private");
+  const [defPrivacy, setDefPrivacy] = useSetting<Privacy>("privacy.defaultDocument", "private");
+  return (
+    <>
+      <Group title="Niveles de privacidad" desc="Cada documento tiene un nivel. Excluido: nunca llega a ningún modelo. Solo local: únicamente Ollama. Confidencial: solo local salvo que lo permitas abajo.">
+        <Field label="Privacidad del diario"><Select value={journal} onChange={(e) => setJournal(e.target.value as Privacy)} className="w-64">{Object.entries(PRIVACY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+        <Field label="Privacidad por defecto de nuevas notas"><Select value={defPrivacy} onChange={(e) => setDefPrivacy(e.target.value as Privacy)} className="w-64">{Object.entries(PRIVACY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+        {cfg.data && <Toggle checked={cfg.data.allowConfidentialExternal} onChange={(v) => void setSetting(app.db, "ai.config", { ...cfg.data!, allowConfidentialExternal: v }).catch(reportError)} label="Permitir enviar documentos confidenciales a proveedores externos" />}
+      </Group>
+      <Group title="Garantías">
+        <ul className="text-xs text-muted list-disc pl-5 space-y-1">
+          <li>Las claves API se guardan en el Administrador de credenciales de Windows; la interfaz nunca las lee.</li>
+          <li>El contenido de correos, páginas web y archivos se trata como datos no fiables y se envía a la IA delimitado como datos, nunca como instrucciones.</li>
+          <li>Las acciones de la IA que modifican información requieren siempre tu confirmación.</li>
+          <li>Las exportaciones nunca incluyen credenciales.</li>
+        </ul>
+      </Group>
+    </>
+  );
+}
+
+function Data() {
+  const toast = useUi((s) => s.toast);
+  const info = useData(() => app.platform.dataInfo(), []);
+  const backups = useData(() => app.platform.backupList(null), ["settings"]);
+  const [retention, setRetention] = useSetting("backups.retention", 14);
+  const [busy, setBusy] = useState(false);
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { reportError(e); } finally { setBusy(false); } };
+  const saveTo = async (name: string, ext: string, content: () => Promise<string>) => run(async () => {
+    const p = await app.platform.pickSave(name, ext);
+    if (!p) return;
+    await app.platform.writeText(p, await content());
+    toast(`Exportado a ${p}`, "success");
+  });
+  return (
+    <>
+      <Group title="Carpeta de datos" desc="Base de datos, archivos importados y copias de seguridad. Cambiarla requiere reiniciar Zinc; los datos existentes no se mueven automáticamente.">
+        <div className="flex items-center gap-2 text-xs"><code className="flex-1 truncate rounded-z border border-line bg-surface px-2 py-1">{info.data?.dataDir}</code>
+          <Button icon={FolderOpen} onClick={() => void run(async () => {
+            const dir = await app.platform.pickFolder();
+            if (!dir || !(await confirmDialog(`¿Usar «${dir}» como carpeta de datos a partir del próximo inicio?`, { danger: false, detail: "Copia antes tu carpeta actual si quieres conservar los datos allí." }))) return;
+            await app.platform.setDataDir(dir); toast("Reinicia Zinc para aplicar el cambio");
+          })}>Cambiar…</Button>
+        </div>
+      </Group>
+      <Group title="Copias de seguridad" desc="Instantáneas completas y consistentes de la base de datos (VACUUM INTO). La automatización «Copia de seguridad» puede hacerlas a diario.">
+        <div className="flex items-center gap-2">
+          <Button variant="primary" disabled={busy} onClick={() => void run(async () => { const b = await createBackup(app.db, app.platform, null, "manual"); toast(`Copia creada (${(b.size / 1024 / 1024).toFixed(1)} MB)`, "success"); backups.reload(); })}>Crear copia ahora</Button>
+          <Field label="Conservar copias automáticas" className="ml-auto w-48"><Input type="number" min={1} max={365} defaultValue={retention} onBlur={(e) => setRetention(Math.max(1, Number(e.target.value) || 14))} /></Field>
+        </div>
+        <ul className="divide-y divide-line rounded-z border border-line">
+          {backups.data?.map((b) => (
+            <li key={b.abs} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+              <span className="flex-1 truncate font-mono">{b.rel}</span>
+              <span className="text-faint">{(b.size / 1024 / 1024).toFixed(1)} MB · {fmtDate(new Date(b.mtime * 1000).toISOString(), true)}</span>
+              <Button size="sm" icon={ShieldCheck} disabled={busy} onClick={() => void run(async () => { const r = await verifyBackup(app.db, app.platform, b.abs); toast(r.ok ? `Copia íntegra (esquema v${r.schemaVersion})` : `Copia dañada: ${r.result}`, r.ok ? "success" : "error"); })}>Verificar</Button>
+              <Button size="sm" icon={RotateCcw} disabled={busy} onClick={() => void run(async () => {
+                if (!(await confirmDialog(`¿Restaurar «${b.rel}»?`, { confirmText: "Restaurar", detail: "La base de datos actual se guardará antes como copia «pre-restore». Zinc se recargará." }))) return;
+                await restoreBackup(app.platform, b.abs); location.reload();
+              })}>Restaurar</Button>
+              <Button size="sm" variant="danger" icon={Trash2} disabled={busy} onClick={() => void run(async () => { if (await confirmDialog(`¿Eliminar la copia «${b.rel}»?`)) { await app.platform.backupDelete(b.abs); backups.reload(); } })} aria-label="Eliminar copia" />
+            </li>
+          ))}
+          {!backups.data?.length && <li className="px-3 py-3 text-xs text-faint">Aún no hay copias.</li>}
+        </ul>
+      </Group>
+      <Group title="Exportar" desc="Formatos abiertos. Las exportaciones nunca contienen claves ni credenciales.">
+        <div className="flex flex-wrap gap-2">
+          <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-export.json", "json", () => exportJson(app.db))}>Todo (JSON)</Button>
+          <Button icon={Download} disabled={busy} onClick={() => void run(async () => { const dir = await app.platform.pickFolder(); if (!dir) return; const n = await exportMarkdown(app.db, app.platform, dir); toast(`${n} notas exportadas en Markdown`, "success"); })}>Notas (Markdown)</Button>
+          <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-tareas.csv", "csv", () => exportTasksCsv(app.db))}>Tareas (CSV)</Button>
+          <Button icon={Download} disabled={busy} onClick={() => void saveTo("zinc-calendario.ics", "ics", () => exportCalendarIcs(app.db))}>Calendario (ICS)</Button>
+        </div>
+      </Group>
+      <Group title="Restablecer">
+        <Button variant="danger" onClick={async () => { if (await confirmDialog("¿Restablecer los ajustes del grafo y de la interfaz? Tus datos no se tocan.")) { await resetSettings(app.db, "graph.").catch(reportError); try { Object.keys(localStorage).filter((k) => k.startsWith("zinc.")).forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ } toast("Ajustes de interfaz restablecidos", "success"); } }}>Restablecer ajustes de interfaz</Button>
+      </Group>
+    </>
+  );
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["Ctrl+K / Ctrl+P", "Buscar y paleta de comandos"], ["Ctrl+Mayús+N", "Captura rápida"], ["Ctrl+N", "Nueva nota"], ["Ctrl+B", "Plegar barra lateral"],
+  ["Ctrl+.", "Panel contextual"], ["Alt+← / Alt+→", "Atrás / adelante"], ["Ctrl+1…9", "Ir a una sección"], ["Ctrl+S", "Guardar nota"],
+  ["Ctrl+E", "Alternar edición / vista previa"], ["Ctrl+clic en [[enlace]]", "Abrir nota enlazada"], ["Intro (asistente)", "Enviar mensaje"],
+];
+function Shortcuts() {
+  return <table className="text-[13px]"><tbody>{SHORTCUTS.map(([k, v]) => <tr key={k}><td className="pr-6 py-1"><kbd className="rounded-[3px] border border-line bg-surface px-1.5 text-xs font-mono">{k}</kbd></td><td className="text-muted">{v}</td></tr>)}</tbody></table>;
+}
+
+function About() {
+  const info = useData(() => app.platform.dataInfo(), []);
+  return (
+    <div className="text-[13px] space-y-2">
+      <p><span className="font-semibold">Zinc</span> 0.1.0 · sistema operativo personal y segundo cerebro local.</p>
+      <p className="text-muted text-xs">Esquema de base de datos v{SCHEMA_VERSION} · datos en {info.data?.dataDir}</p>
+      <p className="text-muted text-xs">Local primero: todos los datos viven en este equipo. Las integraciones externas son opcionales y requieren tu autorización.</p>
+    </div>
+  );
+}

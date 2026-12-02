@@ -14,7 +14,7 @@ import { openRef, reportError, useUi } from "../store";
 import { Badge, Button, confirmDialog, cx, Empty, IconButton, Markdown, Select, Split, TextArea, relTime } from "../kit";
 import { openOrCreateByTitle } from "./Notes";
 
-interface UiMessage { role: "user" | "assistant"; content: string; sources?: { docId: string; title: string }[]; provider?: string | null; model?: string | null; proposals?: (Proposal & { state?: "applied" | "discarded" })[]; notices?: string[]; costUsd?: number; streaming?: boolean }
+interface UiMessage { role: "user" | "assistant"; content: string; restricted?: boolean; sources?: { docId: string; title: string }[]; provider?: string | null; model?: string | null; proposals?: (Proposal & { state?: "applied" | "discarded" })[]; notices?: string[]; costUsd?: number; streaming?: boolean }
 
 const TOOL_LABEL: Record<string, string> = { propose_task: "Crear tarea", propose_event: "Crear evento", draft_note: "Crear nota", propose_project_update: "Actualizar proyecto", suggest_connection: "Relacionar", remember: "Guardar en memoria" };
 
@@ -67,7 +67,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
 
   useEffect(() => {
     if (!convId) return;
-    messagesOf(app.db, convId).then((rows) => setMsgs(rows.map((r) => ({ role: r.role, content: r.content, provider: r.provider, model: r.model, sources: r.sources ? JSON.parse(r.sources) : undefined }))), reportError);
+    messagesOf(app.db, convId).then((rows) => setMsgs(rows.map((r) => ({ role: r.role, content: r.content, restricted: !!r.restricted, provider: r.provider, model: r.model, sources: r.sources ? JSON.parse(r.sources) : undefined }))), reportError);
   }, [convId]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
@@ -75,7 +75,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
     const q = input.trim();
     if (!q || busy) return;
     setInput(""); setBusy(true);
-    const history = msgs.filter((m) => !m.streaming).map((m) => ({ role: m.role, content: m.content }));
+    const history = msgs.filter((m) => !m.streaming).map((m) => ({ role: m.role, content: m.content, restricted: m.restricted }));
     setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", streaming: true }]);
     try {
       let id = idRef.current;
@@ -88,7 +88,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
         onDelta: (t) => { setMsgs((all) => { const c = [...all]; const last = c.at(-1)!; c[c.length - 1] = { ...last, content: last.content + t }; return c; }); },
         confirm: ({ provider, model: mm, usd }) => confirmDialog(`Esta consulta usará ${PROVIDER_NAME[provider]} (${mm}), un servicio de pago.`, { confirmText: `Continuar (~${usd.toFixed(4)} USD)`, danger: false, detail: "Puedes cambiar el umbral de confirmación y los límites en Configuración → Presupuestos." }),
       });
-      await addMessage(app.db, id, { role: "assistant", content: turn.text, sources: turn.sources, provider: turn.provider, model: turn.model });
+      await addMessage(app.db, id, { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources, provider: turn.provider, model: turn.model });
       setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd }]);
     } catch (e) {
       setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: `**No se pudo completar la consulta.** ${e instanceof Error ? e.message : String(e)}`, notices: [] }]);

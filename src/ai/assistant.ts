@@ -50,7 +50,7 @@ Propuestas (requieren confirmación del usuario):
 Cuando ya tengas lo necesario, responde normalmente sin bloques de herramienta.`;
 
 export interface Proposal { id: string; tool: string; args: Record<string, unknown>; preview: string }
-export interface AssistantTurn { text: string; sources: Source[]; proposals: Proposal[]; provider: ProviderId; model: string; notices: string[]; costUsd: number }
+export interface AssistantTurn { restricted: boolean; text: string; sources: Source[]; proposals: Proposal[]; provider: ProviderId; model: string; notices: string[]; costUsd: number }
 
 const READ_TOOLS = new Set(["search_documents", "get_document", "list_tasks", "list_projects", "get_calendar", "list_goals", "graph_neighbors", "get_journal"]);
 const WRITE_TOOLS = new Set(["propose_task", "propose_event", "draft_note", "propose_project_update", "suggest_connection", "remember"]);
@@ -218,7 +218,8 @@ async function personalContext(db: Db): Promise<string> {
 }
 
 export interface AskOptions {
-  history: ChatMessage[];
+  /** `restricted` marks replies generated from local-only context (persisted per message). */
+  history: (ChatMessage & { restricted?: boolean })[];
   question: string;
   task?: AiTask;
   projectId?: string;
@@ -244,11 +245,21 @@ export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<As
       notices.push(`${before - sources.length} fuente(s) restringida(s) no se enviaron porque no hay un modelo local disponible.`);
     }
   }
+  // Earlier replies built from local-only context: keep the whole turn local, or drop them if no local model exists.
+  let history: ChatMessage[] = o.history.slice(-12);
+  if (o.history.slice(-12).some((m) => m.restricted)) {
+    if (localAvailable) requiresLocal = true;
+    else {
+      history = o.history.slice(-12).filter((m) => !m.restricted);
+      notices.push("Se omitieron del historial respuestas basadas en información de solo procesamiento local.");
+    }
+  }
+  history = history.map(({ role, content }) => ({ role, content }));
   const externalSafe = (privacy: string) => requiresLocal ? privacy !== "excluded" : privacyAllows(privacy as "private", "openai", config);
 
   const context = `${await personalContext(db)}\n\nFuentes recuperadas de la biblioteca (pueden no ser relevantes):\n${sources.length ? formatSources(sources) : "(ninguna)"}`;
   const messages: ChatMessage[] = [
-    ...o.history.slice(-12),
+    ...history,
     { role: "user", content: `<contexto>\n${context}\n</contexto>\n\nPregunta del usuario:\n${o.question}` },
   ];
   const proposals: Proposal[] = [];
@@ -277,7 +288,7 @@ export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<As
     messages.push({ role: "assistant", content: r.text }, { role: "user", content: `<resultado_herramienta>\n${results.join("\n\n")}\n</resultado_herramienta>\nContinúa.` });
     if (round === 3) notices.push("Se alcanzó el máximo de pasos de herramientas.");
   }
-  return { text: stripToolBlocks(last!.text), sources, proposals, provider: last!.provider, model: last!.model, notices: [...new Set(notices)], costUsd: last!.costUsd };
+  return { restricted: requiresLocal, text: stripToolBlocks(last!.text), sources, proposals, provider: last!.provider, model: last!.model, notices: [...new Set(notices)], costUsd: last!.costUsd };
 }
 
 /** Helper for one-off generations (summaries, reports) with explicit, privacy-checked context. */

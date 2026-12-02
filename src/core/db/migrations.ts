@@ -242,6 +242,8 @@ CREATE TABLE backups (
   schema_version INTEGER, created_at TEXT NOT NULL, verified_at TEXT, note TEXT
 );
 `,
+  // v2: assistant replies built from local-only context must never be replayed to external providers.
+  `ALTER TABLE messages ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

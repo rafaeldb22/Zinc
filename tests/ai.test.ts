@@ -179,6 +179,21 @@ describe("privacy & prompt injection", () => {
     expect(turn.notices.join(" ")).toMatch(/restringida/);
   });
 
+  it("restricted replies in history are never replayed to an external provider", async () => {
+    const db = await freshDb();
+    await setSetting(db, "ai.config", cfg({ mode: "balanced", providers: { ...cfg().providers, ollama: { ...cfg().providers.ollama, enabled: false } } }));
+    let sent = "";
+    const p = aiPlatform({ gemini: (req) => { sent = JSON.stringify(req.body); return { status: 200, body: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } }; } });
+    const turn = await ask(db, p, { question: "¿y ahora?", history: [
+      { role: "user", content: "resume mi historial" }, { role: "assistant", content: "TEXTO MEDICO PRIVADO", restricted: true },
+      { role: "user", content: "otra cosa" }, { role: "assistant", content: "respuesta normal" },
+    ] });
+    expect(sent).toContain("respuesta normal");
+    expect(sent).not.toContain("TEXTO MEDICO PRIVADO");
+    expect(turn.restricted).toBe(false);
+    expect(turn.notices.join(" ")).toMatch(/omitieron/);
+  });
+
   it("read tools apply privacy filters before results reach an external model", async () => {
     const db = await freshDb();
     const s = await createDoc(db, { title: "Historial clínico", content: "diagnóstico reservado" });
