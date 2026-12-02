@@ -1,0 +1,58 @@
+// Native services exposed by the Rust backend. Kept behind one module so views and services don't
+// call `invoke` with ad-hoc strings, and so tests can substitute a fake.
+import { invoke, Channel } from "@tauri-apps/api/core";
+
+export interface ImportedFile { sha256: string; size: number; stored: string; name: string; ext: string; mtime: number }
+export interface DirEntry { rel: string; abs: string; size: number; mtime: number }
+export interface BackupInfo { path: string; sha256: string; size: number; filesCopied: number }
+export interface AiHttpRequest { provider: string; method: "GET" | "POST"; path: string; body?: unknown; base_url?: string }
+
+export interface Platform {
+  importFile(src: string): Promise<ImportedFile>;
+  readText(stored: string): Promise<string>;
+  readBase64(stored: string): Promise<string>;
+  absPath(stored: string): Promise<string>;
+  deleteStored(stored: string): Promise<void>;
+  scanDir(root: string, recursive: boolean): Promise<DirEntry[]>;
+  readExternalText(root: string, rel: string): Promise<string>;
+  resolveExternal(root: string, rel: string): Promise<string>;
+  writeText(path: string, content: string): Promise<void>;
+  fetchUrl(url: string): Promise<{ status: number; contentType: string; body: string; finalUrl: string }>;
+  secretSet(name: string, value: string): Promise<void>;
+  secretHas(name: string): Promise<boolean>;
+  secretDelete(name: string): Promise<void>;
+  aiRequest(req: AiHttpRequest): Promise<{ status: number; body: string }>;
+  aiStream(req: AiHttpRequest, onChunk: (s: string) => void): Promise<number>;
+  dataInfo(): Promise<{ dataDir: string; configured: boolean }>;
+  setDataDir(dir: string | null): Promise<void>;
+  backupCreate(destDir: string | null, label: string): Promise<BackupInfo>;
+  backupVerify(path: string): Promise<{ ok: boolean; result: string; schemaVersion: number; sha256: string }>;
+  backupRestore(path: string, label: string): Promise<void>;
+}
+
+export const tauriPlatform: Platform = {
+  importFile: (src) => invoke("file_import", { src }),
+  readText: (stored) => invoke("file_read_text", { stored }),
+  readBase64: (stored) => invoke("file_read_base64", { stored }),
+  absPath: (stored) => invoke("file_abs", { stored }),
+  deleteStored: (stored) => invoke("file_delete", { stored }),
+  scanDir: (root, recursive) => invoke("dir_scan", { root, recursive }),
+  readExternalText: (root, rel) => invoke("ext_read_text", { root, rel }),
+  resolveExternal: (root, rel) => invoke("ext_resolve", { root, rel }),
+  writeText: (path, content) => invoke("file_write_text", { path, content }),
+  fetchUrl: (url) => invoke("url_fetch", { url }),
+  secretSet: (name, value) => invoke("secret_set", { name, value }),
+  secretHas: (name) => invoke("secret_has", { name }),
+  secretDelete: (name) => invoke("secret_delete", { name }),
+  aiRequest: (req) => invoke("ai_request", { req }),
+  aiStream: (req, onChunk) => {
+    const ch = new Channel<string>();
+    ch.onmessage = onChunk;
+    return invoke("ai_stream", { req, onChunk: ch });
+  },
+  dataInfo: () => invoke("data_info"),
+  setDataDir: (dir) => invoke("set_data_dir", { dir }),
+  backupCreate: (destDir, label) => invoke("backup_create", { destDir, label }),
+  backupVerify: (path) => invoke("backup_verify", { path }),
+  backupRestore: (path, label) => invoke("backup_restore", { path, label }),
+};

@@ -1,0 +1,395 @@
+//! Local file store, folder scanning for connectors, exports and SQLite backups.
+//! Originals are copied into a content-addressed store (`files/ab/abcdef….ext`) and never modified.
+use crate::db::{self, Db};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use tauri::{AppHandle, Manager, State};
+
+pub const MAX_IMPORT: u64 = 200 * 1024 * 1024;
+const MAX_TEXT: u64 = 20 * 1024 * 1024;
+const MAX_FETCH: usize = 5 * 1024 * 1024;
+
+pub struct Paths {
+    pub data_dir: PathBuf,
+    pub config_file: PathBuf,
+}
+
+impl Paths {
+    pub fn files(&self) -> PathBuf {
+        self.data_dir.join("files")
+    }
+    pub fn db(&self) -> PathBuf {
+        self.data_dir.join("zinc.db")
+    }
+    pub fn backups(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+}
+
+/// Reads `config.json` (only `dataDir` today) and falls back to the OS app-data folder.
+pub fn resolve(app: &AppHandle) -> Result<Paths, String> {
+    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
+    let config_file = config_dir.join("config.json");
+    let custom = fs::read_to_string(&config_file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("dataDir").and_then(|d| d.as_str()).map(PathBuf::from));
+    let data_dir = match custom {
+        Some(d) => d,
+        None => app.path().app_data_dir().map_err(|e| e.to_string())?,
+    };
+    fs::create_dir_all(data_dir.join("files")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(data_dir.join("backups")).map_err(|e| e.to_string())?;
+    Ok(Paths { data_dir, config_file })
+}
+
+/// Joins an untrusted relative path under `root`, rejecting `..`, absolute parts and symlink escapes.
+pub fn contained(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let rel_path = Path::new(rel);
+    if rel.is_empty() || rel_path.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(format!("ruta no permitida: {rel}"));
+    }
+    let joined = root.join(rel_path);
+    if let (Ok(r), Ok(j)) = (root.canonicalize(), joined.canonicalize()) {
+        if !j.starts_with(&r) {
+            return Err(format!("ruta fuera de la carpeta autorizada: {rel}"));
+        }
+    }
+    Ok(joined)
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
+fn clean_ext(p: &Path) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| e.len() <= 10 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Imported {
+    sha256: String,
+    size: u64,
+    stored: String,
+    name: String,
+    ext: String,
+    mtime: u64,
+}
+
+fn mtime(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn data_info(paths: State<Paths>) -> serde_json::Value {
+    serde_json::json!({ "dataDir": paths.data_dir, "configured": paths.config_file.exists() })
+}
+
+/// Persists the chosen data folder; takes effect on next start (the DB is already open).
+#[tauri::command]
+pub fn set_data_dir(paths: State<Paths>, dir: Option<String>) -> Result<(), String> {
+    let mut cfg = serde_json::json!({});
+    if let Some(d) = dir {
+        let p = PathBuf::from(&d);
+        if !p.is_absolute() {
+            return Err("la carpeta debe ser una ruta absoluta".into());
+        }
+        fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+        cfg["dataDir"] = serde_json::Value::String(d);
+    }
+    fs::write(&paths.config_file, cfg.to_string()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn file_import(paths: State<Paths>, src: String) -> Result<Imported, String> {
+    let src = PathBuf::from(src);
+    let meta = fs::metadata(&src).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("no es un archivo".into());
+    }
+    if meta.len() > MAX_IMPORT {
+        return Err(format!("archivo demasiado grande (máx. {} MB)", MAX_IMPORT / 1024 / 1024));
+    }
+    let sha = sha256_file(&src)?;
+    let ext = clean_ext(&src);
+    let rel = format!("{}/{}{}", &sha[..2], sha, if ext.is_empty() { String::new() } else { format!(".{ext}") });
+    let dest = paths.files().join(&rel);
+    if !dest.exists() {
+        fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+    }
+    Ok(Imported {
+        sha256: sha,
+        size: meta.len(),
+        stored: rel,
+        name: src.file_name().and_then(|n| n.to_str()).unwrap_or("archivo").to_string(),
+        ext,
+        mtime: mtime(&meta),
+    })
+}
+
+#[tauri::command]
+pub fn file_read_text(paths: State<Paths>, stored: String) -> Result<String, String> {
+    read_text(&contained(&paths.files(), &stored)?)
+}
+
+#[tauri::command]
+pub fn file_read_base64(paths: State<Paths>, stored: String) -> Result<String, String> {
+    let p = contained(&paths.files(), &stored)?;
+    let bytes = fs::read(p).map_err(|e| e.to_string())?;
+    Ok(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes))
+}
+
+#[tauri::command]
+pub fn file_abs(paths: State<Paths>, stored: String) -> Result<String, String> {
+    Ok(contained(&paths.files(), &stored)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn file_delete(paths: State<Paths>, stored: String) -> Result<(), String> {
+    let p = contained(&paths.files(), &stored)?;
+    if p.exists() {
+        fs::remove_file(p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn read_text(p: &Path) -> Result<String, String> {
+    let meta = fs::metadata(p).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_TEXT {
+        return Err("archivo de texto demasiado grande".into());
+    }
+    Ok(String::from_utf8_lossy(&fs::read(p).map_err(|e| e.to_string())?).into_owned())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    rel: String,
+    abs: String,
+    size: u64,
+    mtime: u64,
+}
+
+/// Lists files under an authorized folder (chosen by the user through the native dialog).
+#[tauri::command]
+pub fn dir_scan(root: String, recursive: bool) -> Result<Vec<Entry>, String> {
+    let root = PathBuf::from(root);
+    if !root.is_dir() {
+        return Err("la carpeta no existe".into());
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+            let ft = match e.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if recursive {
+                    stack.push(p);
+                }
+            } else if let Ok(meta) = e.metadata() {
+                let rel = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                out.push(Entry { rel, abs: p.to_string_lossy().into_owned(), size: meta.len(), mtime: mtime(&meta) });
+                if out.len() >= 20_000 {
+                    return Ok(out);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn ext_read_text(root: String, rel: String) -> Result<String, String> {
+    read_text(&contained(Path::new(&root), &rel)?)
+}
+
+#[tauri::command]
+pub fn ext_resolve(root: String, rel: String) -> Result<String, String> {
+    Ok(contained(Path::new(&root), &rel)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn file_write_text(path: String, content: String) -> Result<(), String> {
+    let p = PathBuf::from(path);
+    if !p.is_absolute() {
+        return Err("ruta inválida".into());
+    }
+    fs::write(p, content).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fetched {
+    status: u16,
+    content_type: String,
+    body: String,
+    final_url: String,
+}
+
+#[tauri::command]
+pub async fn url_fetch(url: String) -> Result<Fetched, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("solo se admiten URLs http(s)".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("Zinc/0.1 (desktop)")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let final_url = resp.url().to_string();
+    let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let slice = &bytes[..bytes.len().min(MAX_FETCH)];
+    Ok(Fetched { status, content_type, body: String::from_utf8_lossy(slice).into_owned(), final_url })
+}
+
+// ---------- backups ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInfo {
+    path: String,
+    sha256: String,
+    size: u64,
+    files_copied: u64,
+}
+
+fn valid_label(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn copy_missing(from: &Path, to: &Path) -> Result<u64, String> {
+    let mut n = 0;
+    if !from.is_dir() {
+        return Ok(0);
+    }
+    for sub in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        if !sub.path().is_dir() {
+            continue;
+        }
+        let target_dir = to.join(sub.file_name());
+        for f in fs::read_dir(sub.path()).map_err(|e| e.to_string())?.flatten() {
+            let dest = target_dir.join(f.file_name());
+            if !dest.exists() {
+                fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+                fs::copy(f.path(), &dest).map_err(|e| e.to_string())?;
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// `VACUUM INTO` produces a consistent snapshot even with WAL. Files are content-addressed and
+/// immutable, so a shared `files/` folder next to the snapshots only receives new blobs.
+#[tauri::command]
+pub fn backup_create(db: State<Db>, paths: State<Paths>, dest_dir: Option<String>, label: String) -> Result<BackupInfo, String> {
+    if !valid_label(&label) {
+        return Err("etiqueta de copia inválida".into());
+    }
+    let dir = dest_dir.map(PathBuf::from).unwrap_or_else(|| paths.backups());
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = dir.join(format!("zinc-{label}.db"));
+    if target.exists() {
+        return Err("ya existe una copia con ese nombre".into());
+    }
+    let target_str = target.to_string_lossy().into_owned();
+    db::with(&db, |c| c.execute("VACUUM INTO ?1", [&target_str]).map(|_| ()).map_err(|e| e.to_string()))?;
+    let files_copied = copy_missing(&paths.files(), &dir.join("files"))?;
+    Ok(BackupInfo {
+        sha256: sha256_file(&target)?,
+        size: fs::metadata(&target).map_err(|e| e.to_string())?.len(),
+        path: target_str,
+        files_copied,
+    })
+}
+
+#[tauri::command]
+pub fn backup_verify(path: String) -> Result<serde_json::Value, String> {
+    let p = PathBuf::from(&path);
+    let conn = rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let result: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": result == "ok", "result": result, "schemaVersion": version, "sha256": sha256_file(&p)? }))
+}
+
+/// Restores a snapshot. The current DB is first saved as `pre-restore-<label>.db` so nothing is lost.
+#[tauri::command]
+pub fn backup_restore(db: State<Db>, paths: State<Paths>, path: String, label: String) -> Result<(), String> {
+    if !valid_label(&label) {
+        return Err("etiqueta inválida".into());
+    }
+    let src = PathBuf::from(&path);
+    let check = backup_verify(path.clone())?;
+    if check["ok"] != serde_json::Value::Bool(true) {
+        return Err(format!("la copia no supera la verificación de integridad: {}", check["result"]));
+    }
+    let safety = paths.backups().join(format!("pre-restore-{label}.db"));
+    let safety_str = safety.to_string_lossy().into_owned();
+    let mut guard = db.0.lock().map_err(|_| "base de datos bloqueada")?;
+    if let Some(c) = guard.as_ref() {
+        c.execute("VACUUM INTO ?1", [&safety_str]).map_err(|e| e.to_string())?;
+    }
+    *guard = None; // closes the connection so the file can be replaced
+    let dbp = paths.db();
+    for suffix in ["-wal", "-shm"] {
+        let _ = fs::remove_file(PathBuf::from(format!("{}{}", dbp.display(), suffix)));
+    }
+    let copy_result = fs::copy(&src, &dbp);
+    *guard = Some(db::open(&dbp)?);
+    copy_result.map_err(|e| e.to_string())?;
+    if let Some(parent) = src.parent() {
+        copy_missing(&parent.join("files"), &paths.files())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn containment() {
+        let root = std::env::temp_dir();
+        assert!(contained(&root, "../etc/passwd").is_err());
+        assert!(contained(&root, "C:\\Windows\\x").is_err());
+        assert!(contained(&root, "/abs").is_err());
+        assert!(contained(&root, "").is_err());
+        assert!(contained(&root, "sub/file.md").is_ok());
+        assert!(valid_label("2026-12-02_1010"));
+        assert!(!valid_label("../x"));
+    }
+}
