@@ -179,3 +179,22 @@ describe("export", () => {
     expect(csv).toContain('"a, b"');
   });
 });
+
+describe("automation AI privacy", () => {
+  it("strips journal and restricted titles from data sent to AI", async () => {
+    const { aiSafeData } = await import("../src/automations/handlers");
+    const { updateDoc } = await import("../src/core/services/documents");
+    const db = await freshDb();
+    const d = await createDoc(db, { title: "Informe médico", content: "x" });
+    await updateDoc(db, d.id, { privacy: "local_only" });
+    const md = "## Revisión\n\n### Documentos recientes\n- [[Informe médico]]\n- [[Apuntes de grafos]]\n\n### Diario\n\n- 2026-12-01: hoy me sentí mal";
+    let out = (await aiSafeData(db, md)).data;
+    expect(out).toContain("Apuntes de grafos");
+    expect(out).not.toContain("Informe médico");
+    expect(out).toContain("hoy me sentí mal"); // journal defaults to "private" (allowed)
+    const { setSetting } = await import("../src/core/services/settings");
+    await setSetting(db, "privacy.journal", "local_only");
+    out = (await aiSafeData(db, md)).data;
+    expect(out).not.toContain("hoy me sentí mal");
+  });
+});

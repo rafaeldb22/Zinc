@@ -1,0 +1,111 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+/* Design tokens. Every colour in the UI comes from here; components never hardcode hex values. */
+:root, [data-theme="dark"] {
+  --z-bg: #141416;
+  --z-sidebar: #1b1b1f;
+  --z-surface: #222226;
+  --z-surface-2: #2a2a2f;
+  --z-border: #303036;
+  --z-fg: #e8e8ec;
+  --z-muted: #92929d;
+  --z-faint: #63636c;
+  --z-accent: #8299b8;
+  --z-accent-fg: #101114;
+  --z-danger: #d07a7a;
+  --z-warn: #c9a96a;
+  --z-ok: #7fae8c;
+  --z-graph-bg: #1a1b1e;
+  --z-selection: rgba(130, 153, 184, 0.22);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --z-bg: #f6f6f7;
+  --z-sidebar: #ececee;
+  --z-surface: #ffffff;
+  --z-surface-2: #f1f1f3;
+  --z-border: #dcdce0;
+  --z-fg: #1d1d21;
+  --z-muted: #63636c;
+  --z-faint: #9a9aa3;
+  --z-accent: #4f6a8f;
+  --z-accent-fg: #ffffff;
+  --z-danger: #b24c4c;
+  --z-warn: #9a7a2f;
+  --z-ok: #3f7d52;
+  --z-graph-bg: #fafafa;
+  --z-selection: rgba(79, 106, 143, 0.16);
+  color-scheme: light;
+}
+
+@theme {
+  --color-bg: var(--z-bg);
+  --color-sidebar: var(--z-sidebar);
+  --color-surface: var(--z-surface);
+  --color-surface-2: var(--z-surface-2);
+  --color-line: var(--z-border);
+  --color-fg: var(--z-fg);
+  --color-muted: var(--z-muted);
+  --color-faint: var(--z-faint);
+  --color-accent: var(--z-accent);
+  --color-accent-fg: var(--z-accent-fg);
+  --color-danger: var(--z-danger);
+  --color-warn: var(--z-warn);
+  --color-ok: var(--z-ok);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --radius-z: 4px;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--z-bg);
+  color: var(--z-fg);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+::selection { background: var(--z-selection); }
+* { scrollbar-width: thin; scrollbar-color: var(--z-border) transparent; }
+:focus-visible { outline: 1.5px solid var(--z-accent); outline-offset: 1px; }
+button { cursor: default; }
+input, textarea, select { font: inherit; color: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+/* Markdown rendering */
+.z-prose { line-height: 1.6; overflow-wrap: anywhere; }
+.z-prose h1 { font-size: 1.5em; font-weight: 600; margin: 0.8em 0 0.4em; }
+.z-prose h2 { font-size: 1.25em; font-weight: 600; margin: 0.9em 0 0.35em; }
+.z-prose h3 { font-size: 1.08em; font-weight: 600; margin: 0.8em 0 0.3em; }
+.z-prose p, .z-prose ul, .z-prose ol, .z-prose pre, .z-prose blockquote, .z-prose table { margin: 0.5em 0; }
+.z-prose ul { list-style: disc; padding-left: 1.4em; }
+.z-prose ol { list-style: decimal; padding-left: 1.4em; }
+.z-prose li { margin: 0.15em 0; }
+.z-prose code { font-family: var(--font-mono); font-size: 0.9em; background: var(--z-surface-2); padding: 0.1em 0.3em; border-radius: 3px; }
+.z-prose pre { background: var(--z-surface-2); border: 1px solid var(--z-border); padding: 0.7em 0.9em; border-radius: 4px; overflow-x: auto; }
+.z-prose pre code { background: none; padding: 0; }
+.z-prose blockquote { border-left: 2px solid var(--z-accent); padding-left: 0.8em; color: var(--z-muted); }
+.z-prose a { color: var(--z-accent); text-decoration: underline; text-underline-offset: 2px; }
+.z-prose table { border-collapse: collapse; }
+.z-prose th, .z-prose td { border: 1px solid var(--z-border); padding: 0.3em 0.6em; }
+.z-prose hr { border: 0; border-top: 1px solid var(--z-border); margin: 1em 0; }
+.z-prose input[type="checkbox"] { margin-right: 0.4em; }
+
+/* CodeMirror editor */
+.cm-editor { height: 100%; background: transparent; color: var(--z-fg); font-size: 14px; }
+.cm-editor.cm-focused { outline: none; }
+.cm-scroller { font-family: var(--font-sans); line-height: 1.65; padding: 8px 0; }
+.cm-content { caret-color: var(--z-accent); max-width: 820px; margin: 0 auto; padding: 0 24px; }
+.cm-gutters { display: none; }
+.cm-activeLine { background: transparent; }
+.cm-selectionBackground, .cm-focused .cm-selectionBackground { background: var(--z-selection) !important; }
+.cm-cursor { border-left-color: var(--z-accent); }
+.cm-z-wikilink { color: var(--z-accent); }
+.cm-z-tag { color: var(--z-warn); }

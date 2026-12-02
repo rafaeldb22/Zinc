@@ -11,6 +11,9 @@ import { activeMemories, addInbox, journalRange, memoryConflicts } from "../core
 import { detectMentions } from "../core/services/documents";
 import { getSetting } from "../core/services/settings";
 import { generate } from "../ai/assistant";
+import { loadAiConfig } from "../ai/client";
+import { needsLocal } from "../ai/rag";
+import type { Privacy } from "../core/services/documents";
 
 export interface AutomationContext {
   db: Db; platform: Platform; automationId: string; allowAi: boolean; aiBudgetLeft: number; config: Record<string, unknown>;
@@ -24,9 +27,26 @@ const fmtDay = (d: Date) => d.toLocaleDateString("es-ES", { weekday: "long", day
 const taskLine = (t: Task) => `- ${t.title}${t.due_date ? ` · vence ${t.due_date}` : ""} · ${PRIORITY_LABEL[t.priority]}`;
 const occLine = (o: Occurrence) => `- ${o.event.all_day ? "Todo el día" : `${fmtTime(o.start)}–${fmtTime(o.end)}`} · ${o.event.title}`;
 
-async function aiParagraph(ctx: AutomationContext, instruction: string, data: string): Promise<string> {
+/**
+ * The report shown to the user may mention restricted material; the copy sent to an AI provider
+ * must not. Drops the journal section unless its privacy level allows external use, and any line
+ * naming a document whose privacy forbids external processing.
+ */
+export async function aiSafeData(db: Db, md: string): Promise<{ data: string }> {
+  const config = await loadAiConfig(db);
+  const journalPrivacy = await getSetting<Privacy>(db, "privacy.journal", "private");
+  const restricted = await db.query<{ title: string; privacy: Privacy }>("SELECT title, privacy FROM documents WHERE privacy IN ('excluded','local_only','confidential')");
+  const blockedTitles = restricted.filter((r) => r.privacy === "excluded" || needsLocal(r.privacy, config)).map((r) => r.title.toLowerCase()).filter((t) => t.length >= 2);
+  const sections = md.split(/\n(?=### )/);
+  const kept = sections.filter((s) => !s.startsWith("### Diario") || (journalPrivacy !== "excluded" && !needsLocal(journalPrivacy, config)));
+  const data = kept.join("\n").split("\n").filter((line) => !blockedTitles.some((t) => line.toLowerCase().includes(t))).join("\n");
+  return { data };
+}
+
+async function aiParagraph(ctx: AutomationContext, instruction: string, md: string): Promise<string> {
   if (!ctx.allowAi) return "";
   try {
+    const { data } = await aiSafeData(ctx.db, md);
     const r = await generate(ctx.db, ctx.platform, "planning", instruction, data, { automationId: ctx.automationId, maxCostUsd: ctx.aiBudgetLeft, maxTokens: 600 });
     return `\n\n### Recomendación (generada por IA · ${r.provider}/${r.model})\n${r.text.trim()}`;
   } catch (e) {

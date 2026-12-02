@@ -340,9 +340,18 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
                 return is_public_ip(IpAddr::V4(v4));
             }
-            let s0 = v6.segments()[0];
-            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
-                || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80 || s0 == 0x2001 && v6.segments()[1] == 0x0db8)
+            let s = v6.segments();
+            // Only global unicast (2000::/3). 6to4 is judged by its embedded IPv4; NAT64 (64:ff9b::/96),
+            // ULA, link/site-local and multicast fall outside 2000::/3 and are refused.
+            if (s[0] & 0xe000) != 0x2000 {
+                return false;
+            }
+            if s[0] == 0x2002 {
+                let v4 = std::net::Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            // 2001::/23 (IETF protocol assignments, incl. Teredo 2001::/32) and 2001:db8::/32 (documentation)
+            !(s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
         }
     }
 }

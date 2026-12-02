@@ -160,5 +160,10 @@ mod tests {
         assert!(crate::files::check_public_url("http://0.1.2.3/").is_err());
         assert!(crate::files::check_public_url("http://224.0.0.1/").is_err());
         assert!(crate::files::check_public_url("http://8.8.8.8/").is_ok());
+        assert!(crate::files::check_public_url("http://[64:ff9b::7f00:1]/").is_err()); // NAT64 → 127.0.0.1
+        assert!(crate::files::check_public_url("http://[2002:7f00:1::]/").is_err()); // 6to4 → 127.0.0.1
+        assert!(crate::files::check_public_url("http://[2001::1]/").is_err()); // Teredo
+        assert!(crate::files::check_public_url("http://[fec0::1]/").is_err()); // site-local
+        assert!(crate::files::check_public_url("http://[2606:4700::1111]/").is_ok());
     }
 }
