@@ -1,5 +1,9 @@
 # Zinc
 
+[![Descargar Zinc para Windows](https://img.shields.io/badge/Descargar-Zinc%20para%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/rafaeldb22/Zinc/releases/latest/download/Zinc_x64-setup.exe)
+
+Descarga el instalador, ejecútalo y sigue los pasos (se instala solo para tu usuario, sin permisos de administrador). Windows SmartScreen puede avisar porque el instalador aún no está firmado: pulsa «Más información» → «Ejecutar de todas formas».
+
 Sistema operativo personal y segundo cerebro para Windows 11. Aplicación de escritorio **local primero**, de un solo usuario y en español.
 
 Notas en Markdown con `[[enlaces]]`, biblioteca de documentos (PDF, DOCX, texto, código, imágenes, audio), grafo de conocimiento interactivo, tareas, calendario, proyectos, objetivos, diario, bandeja de entrada, asistente de IA con fuentes citadas, automatizaciones locales e integraciones de solo lectura.

@@ -1,0 +1,57 @@
+# Estado del desarrollo
+
+_Última actualización: 2026-12-02_
+
+## Resumen
+
+Las fases 1–4 y 6 están implementadas de extremo a extremo (backend, servicios, interfaz). La fase 5 (integraciones) está hecha salvo las que requieren OAuth de Google. La fase 7 (calidad) tiene pruebas unitarias e integración. Faltan las E2E sobre la app empaquetada.
+
+## Verificación real en esta sesión
+
+| Comando | Resultado |
+|---|---|
+| `npm run typecheck` | sin errores |
+| `npm test` | 61 pruebas superadas (8 archivos) |
+| `cd src-tauri && cargo test` | 5 pruebas superadas |
+| `npm run build` | compilación correcta (avisos de tamaño de chunk; ver «Mejoras») |
+| `npx tauri build` | _ver sección «Empaquetado»_ |
+
+Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que producción y una plataforma simulada. **Ninguna prueba llama a APIs de pago ni usa credenciales reales.**
+
+## Qué cubren las pruebas
+
+- Migraciones (incluida la v2 con cierre seguro), documentos, versiones, enlaces wiki, etiquetas, colecciones, búsqueda FTS5, importación.
+- Relaciones sugeridas (rechazos persistentes, no degradar manuales).
+- Tareas (recurrencia, dependencias con ciclos, historial), eventos (ICS, conflictos, DST), recordatorios, paneles.
+- IA: enrutador, presupuesto (0 por defecto, precio desconocido), streaming, reintentos, privacidad en RAG, herramientas, historial restringido, conversaciones, automatizaciones (`aiSafeData`).
+- Integraciones: manifiesto de Oganesson (validación), escaneo, importación, desvincular.
+- Grafo: filtros, grafo local por profundidad, grupos, 10 000 nodos y 20 000 aristas con Louvain en < 5 s.
+- Rust: lista blanca de rutas (`..`, relativas, carpetas nuevas), SSRF (IPv4 mapeada, NAT64, 6to4, Teredo, CGNAT…), Ollama solo local.
+
+## Bloqueos (necesitan algo del propietario)
+
+| Elemento | Qué falta |
+|---|---|
+| Google Calendar API, Gmail, Google Drive | Un cliente OAuth de Google Cloud (ID de cliente para app de escritorio) y tu autorización. Alternativas ya disponibles: calendario por URL ICS secreta y carpeta de Drive para escritorio como «Carpeta local». |
+| GitHub privado | Un token personal de solo lectura (se guardaría en Credential Manager). |
+| Probar proveedores de IA reales | Tus claves API y un presupuesto configurado. El código está probado con respuestas simuladas. |
+| Cambio en Oganesson para emitir `zinc-manifest.json` | Autorización explícita para modificar Oganesson (ver OGANESSON_INTEGRATION.md). |
+| Firma del instalador | Certificado de firma de código. |
+
+## Limitaciones conocidas
+
+- Imágenes y audio se importan con metadatos; sin OCR ni transcripción (requiere un modelo local).
+- Las E2E con Playwright no están montadas: WebView2 necesita `tauri-driver`/WebDriver.
+- Mover un evento recurrente desplaza toda la serie (con confirmación); no hay excepciones por ocurrencia.
+- El grafo usa colores fijos de la paleta por tipo; los colores de grupos son configurables.
+
+## Mejoras pendientes
+
+- División del bundle principal (`index` ~865 kB, `Notes` ~557 kB por CodeMirror y KaTeX).
+- Accesibilidad: revisión con lector de pantalla; el lienzo del grafo tiene alternativa textual parcial (panel de nodo seleccionado y vecinos).
+
+## Siguiente paso recomendado
+
+1. Probar la app empaquetada a mano: importar una carpeta real, crear notas enlazadas y revisar el grafo.
+2. Configurar Ollama (modo privado) o una clave con presupuesto bajo y validar el asistente.
+3. Montar E2E con `tauri-driver`.

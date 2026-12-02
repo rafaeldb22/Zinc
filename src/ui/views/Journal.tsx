@@ -39,7 +39,9 @@ function Entry({ date, onDate }: { date: string; onDate: (d: string) => void }) 
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const draft = async () => {
-    if (privacy.data === "excluded") { toast("El diario está excluido de la IA (Configuración → Privacidad)."); return; }
+    // Read the policy now (not the possibly-unloaded UI state) so this fails closed.
+    const policy = await getSetting<Privacy>(app.db, "privacy.journal", "private");
+    if (policy === "excluded") { toast("El diario está excluido de la IA (Configuración → Privacidad)."); return; }
     setDrafting(true);
     try {
       const start = new Date(`${date}T00:00`), end = new Date(start); end.setDate(end.getDate() + 1);
@@ -48,7 +50,7 @@ function Entry({ date, onDate }: { date: string; onDate: (d: string) => void }) 
       const data = `Fecha: ${date}\nEventos:\n${occ.map((o) => `- ${o.event.title}`).join("\n") || "(ninguno)"}\nTareas completadas:\n${done.map((t) => `- ${t.title}`).join("\n") || "(ninguna)"}\nNotas del usuario hasta ahora:\n${text ?? ""}`;
       const cfg = await loadAiConfig(app.db);
       const r = await generate(app.db, app.platform, "summary_simple", "Redacta un borrador breve (máx. 150 palabras) de entrada de diario en primera persona a partir de estos datos. No inventes hechos que no aparezcan.", data,
-        { requiresLocal: needsLocal(privacy.data ?? "private", cfg), maxTokens: 400 });
+        { requiresLocal: needsLocal(policy, cfg), maxTokens: 400 });
       await saveJournalDraft(app.db, date, r.text.trim());
     } catch (e) { reportError(e); } finally { setDrafting(false); }
   };
@@ -62,7 +64,7 @@ function Entry({ date, onDate }: { date: string; onDate: (d: string) => void }) 
         <Input type="date" value={date} onChange={(e) => e.target.value && onDate(e.target.value)} className="w-36" aria-label="Fecha" />
         <IconButton icon={ChevronRight} label="Día siguiente" disabled={date >= today} onClick={() => onDate(addDays(date, 1))} />
         {date !== today && <Button size="sm" onClick={() => onDate(today)}>Hoy</Button>}
-        <Button size="sm" icon={Sparkles} disabled={drafting || privacy.data === "excluded"} onClick={() => void draft()}>{drafting ? "Generando…" : "Borrador con IA"}</Button>
+        <Button size="sm" icon={Sparkles} disabled={drafting || !privacy.data || privacy.data === "excluded"} onClick={() => void draft()}>{drafting ? "Generando…" : "Borrador con IA"}</Button>
       </Header>
       <div className="flex-1 overflow-auto">
         <div className="max-w-[760px] mx-auto px-6 py-4 space-y-3">

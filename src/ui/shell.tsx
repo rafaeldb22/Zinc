@@ -156,7 +156,7 @@ export function RightPanel({ children }: { children: ReactNode }) {
 export function RightPanelHost() {
   const open = useUi((s) => s.rightPanel);
   const [, force] = useState(0);
-  useEffect(() => { const f = () => force((x) => x + 1); portalListeners.add(f); return () => { portalListeners.delete(f); }; }, []);
+  useEffect(() => { const f = () => force((x) => x + 1); portalListeners.add(f); f(); return () => { portalListeners.delete(f); }; }, []); // f(): catch portals mounted before this listener
   return (
     <aside aria-label="Panel contextual" className={cx("shrink-0 border-l border-line bg-sidebar overflow-y-auto", open ? "w-72" : "hidden")}>
       <div id="z-right" />
@@ -207,7 +207,7 @@ export function CommandPalette() {
   }, [dq]);
   const commands: Cmd[] = useMemo(() => [
     ...NAV.map((n) => ({ id: `go-${n.view}`, label: `Ir a ${n.label}`, icon: n.icon, run: () => go({ view: n.view }) })),
-    { id: "new-note", label: "Nueva nota", icon: NotebookPen, run: async () => { const d = await createDoc(app.db, { title: q.replace(/^>?\s*/, "") && !q.startsWith(">") ? "Nueva nota" : "Nueva nota" }); go({ view: "notes", id: d.id }); } },
+    { id: "new-note", label: "Nueva nota", icon: NotebookPen, run: async () => { const d = await createDoc(app.db, { title: "Nueva nota" }); go({ view: "notes", id: d.id }); } },
     { id: "new-task", label: "Nueva tarea", icon: SquareCheck, run: () => go({ view: "tasks", arg: "new" }) },
     { id: "new-event", label: "Nuevo evento", icon: Calendar, run: () => go({ view: "calendar", arg: "new" }) },
     { id: "capture", label: "Captura rápida", hint: "Ctrl+Shift+N", icon: Inbox, run: () => setQuickCapture(true) },

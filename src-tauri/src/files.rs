@@ -39,6 +39,8 @@ pub fn resolve(app: &AppHandle) -> Result<Paths, String> {
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("dataDir").and_then(|d| d.as_str()).map(PathBuf::from));
+    // ZINC_DATA_DIR overrides everything (tests, portable use).
+    let custom = std::env::var_os("ZINC_DATA_DIR").map(PathBuf::from).or(custom);
     let data_dir = match custom {
         Some(d) => d,
         None => app.path().app_data_dir().map_err(|e| e.to_string())?,
