@@ -110,3 +110,17 @@ describe("event reminders", () => {
     expect(n[0]!.title).toContain("Tutoría");
   });
 });
+
+describe("dashboard layout", () => {
+  it("normalizes and persists", async () => {
+    const d = await import("../src/core/services/dashboards");
+    const avail = [{ id: "a", size: 1 as const }, { id: "b", size: 2 as const }, { id: "c", size: 1 as const, visible: false }];
+    expect(d.normalizeLayout(null, avail)).toEqual([{ id: "a", size: 1, visible: true }, { id: "b", size: 2, visible: true }, { id: "c", size: 1, visible: false }]);
+    expect(d.normalizeLayout([{ id: "b", size: 1, visible: false }, { id: "gone", size: 1, visible: true }], avail).map((w) => w.id)).toEqual(["b", "a", "c"]);
+    const db = await freshDb();
+    expect(await d.loadLayout(db)).toBeNull();
+    await d.saveLayout(db, [{ id: "a", size: 2, visible: true }]);
+    await d.saveLayout(db, [{ id: "b", size: 1, visible: true }]);
+    expect(await d.loadLayout(db)).toEqual([{ id: "b", size: 1, visible: true }]);
+  });
+});

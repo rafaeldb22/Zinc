@@ -1,0 +1,162 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle } from "lucide-react";
+import { app } from "../../app";
+import { loadLayout, saveLayout, normalizeLayout, type WidgetSlot } from "../../core/services/dashboards";
+import { listTasks, updateTask } from "../../core/services/tasks";
+import { occurrencesBetween, findConflicts } from "../../core/services/events";
+import { projectsNeedingAttention } from "../../core/services/projects";
+import { listGoals, goalProgress, milestones } from "../../core/services/goals";
+import { listInbox } from "../../core/services/personal";
+import { pendingSuggestions } from "../../core/services/relations";
+import { useData } from "../hooks";
+import { openRef, reportError, useUi } from "../store";
+import { Button, cx, IconButton, Markdown, fmtDate, relTime } from "../kit";
+import { draggable } from "../dnd";
+
+interface WidgetDef { id: string; title: string; size: 1 | 2; visible?: boolean; render: () => ReactNode }
+
+const WIDGETS: WidgetDef[] = [
+  { id: "agenda", title: "Agenda de hoy", size: 1, render: () => <Agenda /> },
+  { id: "today", title: "Tareas para hoy", size: 1, render: () => <TodayTasks /> },
+  { id: "overdue", title: "Vencidas", size: 1, render: () => <Overdue /> },
+  { id: "summary", title: "Último resumen", size: 2, render: () => <LastSummary /> },
+  { id: "attention", title: "Proyectos que requieren atención", size: 1, render: () => <Attention /> },
+  { id: "goals", title: "Objetivos", size: 1, render: () => <GoalsW /> },
+  { id: "recent", title: "Documentos recientes", size: 1, render: () => <Recent /> },
+  { id: "inbox", title: "Bandeja de entrada", size: 1, render: () => <InboxW /> },
+  { id: "suggestions", title: "Conexiones sugeridas", size: 1, render: () => <SuggestionsW /> },
+];
+
+export default function Home() {
+  const [layout, setLayout] = useState<WidgetSlot[] | null>(null);
+  const [edit, setEdit] = useState(false);
+  useEffect(() => { loadLayout(app.db).then((l) => setLayout(normalizeLayout(l, WIDGETS)), reportError); }, []);
+  const update = (l: WidgetSlot[]) => { setLayout(l); void saveLayout(app.db, l).catch(reportError); };
+  const move = (from: string, to: string) => {
+    if (!layout || from === to) return;
+    const l = layout.filter((w) => w.id !== from);
+    const i = l.findIndex((w) => w.id === to);
+    l.splice(i, 0, layout.find((w) => w.id === from)!);
+    update(l);
+  };
+  const greeting = (() => { const h = new Date().getHours(); return h < 13 ? "Buenos días" : h < 20 ? "Buenas tardes" : "Buenas noches"; })();
+  if (!layout) return null;
+  return (
+    <div className="flex-1 overflow-auto">
+      <div className="max-w-6xl mx-auto p-5">
+        <div className="flex items-end mb-4">
+          <div>
+            <h1 className="text-[18px] font-semibold">{greeting}</h1>
+            <p className="text-xs text-muted capitalize">{new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}</p>
+          </div>
+          <Button size="sm" variant={edit ? "primary" : "ghost"} icon={edit ? Check : LayoutGrid} className="ml-auto" onClick={() => setEdit(!edit)}>{edit ? "Listo" : "Personalizar"}</Button>
+        </div>
+        <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
+          {layout.filter((w) => edit || w.visible).map((w) => {
+            const def = WIDGETS.find((d) => d.id === w.id)!;
+            return (
+              <section key={w.id} data-drop={edit ? `w:${w.id}` : undefined}
+                className={cx("rounded-z border border-line bg-surface min-h-[140px] flex flex-col", w.size === 2 && "col-span-2", edit && !w.visible && "opacity-50")}>
+                <header className="flex items-center gap-1 h-9 px-3 border-b border-line" {...(edit ? draggable({ type: "widget", id: w.id }, def.title, (z) => z.startsWith("w:") && move(w.id, z.slice(2))) : {})}>
+                  {edit && <GripVertical size={13} className="text-faint cursor-grab" aria-hidden />}
+                  <h2 className="text-xs font-semibold text-muted">{def.title}</h2>
+                  {edit && (
+                    <span className="ml-auto flex">
+                      <IconButton icon={w.size === 2 ? Minimize2 : Maximize2} label={w.size === 2 ? "Estrechar" : "Ensanchar"} className="h-6 w-6" onClick={() => update(layout.map((x) => (x.id === w.id ? { ...x, size: x.size === 2 ? 1 : 2 } : x)))} />
+                      <IconButton icon={w.visible ? EyeOff : Eye} label={w.visible ? "Ocultar" : "Mostrar"} className="h-6 w-6" onClick={() => update(layout.map((x) => (x.id === w.id ? { ...x, visible: !x.visible } : x)))} />
+                    </span>
+                  )}
+                </header>
+                <div className="flex-1 p-3 overflow-auto max-h-80">{def.render()}</div>
+              </section>
+            );
+          })}
+        </div>
+        {edit && <p className="text-[11px] text-faint mt-3">Arrastra un widget por su cabecera sobre otro para reordenarlos.</p>}
+      </div>
+    </div>
+  );
+}
+
+const Line = ({ children, onClick, right }: { children: ReactNode; onClick?: () => void; right?: ReactNode }) => (
+  <div className="flex items-center gap-2 py-1 text-[13px]"><button type="button" onClick={onClick} className="flex-1 min-w-0 truncate text-left hover:text-accent">{children}</button>{right && <span className="text-[11px] text-faint shrink-0">{right}</span>}</div>
+);
+const None = ({ children }: { children: ReactNode }) => <p className="text-xs text-faint">{children}</p>;
+
+function Agenda() {
+  const d = useData(async () => {
+    const s = new Date(); s.setHours(0, 0, 0, 0); const e = new Date(s); e.setDate(e.getDate() + 1);
+    const occ = await occurrencesBetween(app.db, s, e);
+    return { occ, conflicts: findConflicts(occ).length };
+  }, ["events"]);
+  if (!d.data?.occ.length) return <None>Sin eventos hoy.</None>;
+  return (<>
+    {d.data.conflicts > 0 && <p className="text-[11px] text-warn flex items-center gap-1 mb-1"><AlertTriangle size={11} aria-hidden />{d.data.conflicts} solapamiento(s)</p>}
+    {d.data.occ.map((o) => <Line key={o.key} onClick={() => openRef(`event:${o.event.id}`)} right={o.event.all_day ? "Todo el día" : o.start.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}>{o.event.title}</Line>)}
+  </>);
+}
+
+function TodayTasks() {
+  const t = useData(() => listTasks(app.db, { view: "today", limit: 15 }), ["tasks"]);
+  if (!t.data?.length) return <None>Nada pendiente para hoy.</None>;
+  return <>{t.data.map((x) => (
+    <div key={x.id} className="flex items-center gap-1.5 py-0.5 text-[13px]">
+      <IconButton icon={Square} label="Completar" className="h-6 w-6" onClick={() => void updateTask(app.db, x.id, { status: "done" }).catch(reportError)} />
+      <button type="button" onClick={() => openRef(`task:${x.id}`)} className="flex-1 min-w-0 truncate text-left hover:text-accent">{x.title}</button>
+    </div>
+  ))}</>;
+}
+
+function Overdue() {
+  const t = useData(() => listTasks(app.db, { view: "overdue", limit: 15 }), ["tasks"]);
+  if (!t.data?.length) return <None>Ninguna tarea vencida.</None>;
+  return <>{t.data.map((x) => <Line key={x.id} onClick={() => openRef(`task:${x.id}`)} right={<span className="text-danger">{fmtDate(x.due_date)}</span>}>{x.title}</Line>)}</>;
+}
+
+function LastSummary() {
+  const go = useUi((s) => s.go);
+  const r = useData(() => app.db.query<{ output: string; started_at: string; name: string }>(
+    "SELECT r.output, r.started_at, a.name FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.status = 'ok' AND a.kind IN ('morning_summary','evening_summary','weekly_review') AND r.output IS NOT NULL ORDER BY r.started_at DESC LIMIT 1"), ["automations"]);
+  const last = r.data?.[0];
+  if (!last) return <None>Activa el resumen matutino o nocturno en <button type="button" className="text-accent hover:underline" onClick={() => go({ view: "automations" })}>Automatizaciones</button> para verlo aquí.</None>;
+  return <><p className="text-[11px] text-faint mb-1">{last.name} · {relTime(last.started_at)}</p><Markdown text={last.output} className="text-[13px]" /></>;
+}
+
+function Attention() {
+  const p = useData(() => projectsNeedingAttention(app.db), ["projects", "tasks"]);
+  if (!p.data?.length) return <None>Todos los proyectos activos van al día.</None>;
+  return <>{p.data.map((x) => <Line key={x.project.id} onClick={() => openRef(`project:${x.project.id}`)} right={x.reason}>{x.project.name}</Line>)}</>;
+}
+
+function GoalsW() {
+  const g = useData(async () => Promise.all((await listGoals(app.db, "active")).slice(0, 8).map(async (x) => ({ g: x, p: goalProgress(x, await milestones(app.db, x.id)) }))), ["goals"]);
+  if (!g.data?.length) return <None>Sin objetivos activos.</None>;
+  return <>{g.data.map(({ g: x, p }) => (
+    <button key={x.id} type="button" onClick={() => openRef(`goal:${x.id}`)} className="block w-full text-left py-1 hover:text-accent">
+      <div className="flex text-[13px]"><span className="truncate flex-1">{x.title}</span><span className="text-[11px] text-faint">{p === null ? "—" : `${Math.round(p * 100)} %`}</span></div>
+      {p !== null && <div className="h-1 mt-1 rounded bg-surface-2 overflow-hidden"><div className="h-full bg-accent" style={{ width: `${p * 100}%` }} /></div>}
+    </button>
+  ))}</>;
+}
+
+function Recent() {
+  const d = useData(() => app.db.query<{ id: string; title: string; updated_at: string }>("SELECT id, title, updated_at FROM documents WHERE archived = 0 ORDER BY updated_at DESC LIMIT 8"), ["documents"]);
+  if (!d.data?.length) return <None>Aún no hay documentos.</None>;
+  return <>{d.data.map((x) => <Line key={x.id} onClick={() => openRef(`doc:${x.id}`)} right={relTime(x.updated_at)}>{x.title}</Line>)}</>;
+}
+
+function InboxW() {
+  const go = useUi((s) => s.go);
+  const i = useData(() => listInbox(app.db), ["inbox"]);
+  if (!i.data?.length) return <None>Bandeja vacía.</None>;
+  return <>{i.data.slice(0, 6).map((x) => <Line key={x.id} onClick={() => go({ view: "inbox" })} right={relTime(x.created_at)}>{x.title || x.content}</Line>)}{i.data.length > 6 && <None>y {i.data.length - 6} más…</None>}</>;
+}
+
+function SuggestionsW() {
+  const go = useUi((s) => s.go);
+  const s = useData(() => pendingSuggestions(app.db, 500), ["relations"]);
+  return s.data?.length
+    ? <p className="text-[13px]">Hay <span className="text-accent">{s.data.length}</span> conexiones sugeridas esperando tu revisión. <button type="button" className="text-accent hover:underline" onClick={() => go({ view: "brain" })}>Revisar</button></p>
+    : <None>No hay sugerencias pendientes.</None>;
+}
+
