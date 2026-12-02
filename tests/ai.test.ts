@@ -231,3 +231,20 @@ describe("vectors", () => {
     expect(cosine([1, 0], [0, 1])).toBe(0);
   });
 });
+
+describe("conversations", () => {
+  it("stores messages with source references only", async () => {
+    const c = await import("../src/ai/conversations");
+    const db = await freshDb();
+    const id = await c.createConversation(db, "Prueba");
+    await c.addMessage(db, id, { role: "user", content: "hola" });
+    await c.addMessage(db, id, { role: "assistant", content: "respuesta", provider: "ollama", model: "m", sources: [{ docId: "d1", title: "T", chunkId: 3, text: "SECRETO", score: 1, privacy: "private", via: ["fts"] }] });
+    const msgs = await c.messagesOf(db, id);
+    expect(msgs.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(msgs[1]!.sources).toContain("d1");
+    expect(msgs[1]!.sources).not.toContain("SECRETO");
+    expect((await c.listConversations(db))[0]).toMatchObject({ provider: "ollama", model: "m" });
+    await c.deleteConversation(db, id);
+    expect(await c.listConversations(db)).toEqual([]);
+  });
+});
