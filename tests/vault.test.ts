@@ -141,5 +141,7 @@ describe("terminal launch command", () => {
     expect(launchCommand("claude", "", "C:\\Users\\a b\\vault")).toBe("claude --add-dir 'C:\\Users\\a b\\vault'");
     expect(launchCommand("codex", "", "C:\\v")).toBe("codex");
     expect(() => launchCommand("claude", "", "C:\\it's")).toThrow();
+    expect(launchCommand("claude", "sonnet", undefined, true)).toBe("claude --resume --model sonnet");
+    expect(launchCommand("codex", "", undefined, true)).toBe("codex resume");
   });
 });

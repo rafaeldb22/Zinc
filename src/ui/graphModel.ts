@@ -13,6 +13,7 @@ export interface GraphSettings {
   nodeSize: number; linkThickness: number; textFade: number; labels: boolean;
   gravity: number; repulsion: number; linkStrength: number; slowDown: number;
   depth: number;
+  shape: GraphShape;
 }
 export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   search: "", tags: false, tasks: false, events: false, orphans: true, missing: false, suggested: false,
@@ -20,6 +21,7 @@ export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   nodeSize: 1, linkThickness: 1, textFade: 7, labels: true,
   gravity: 1, repulsion: 10, linkStrength: 1, slowDown: 2,
   depth: 1,
+  shape: "organic",
 };
 
 // Palette in the spirit of the reference: muted yellow, purple and pink nodes on dark, teal links.
@@ -77,7 +79,7 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
     g.addNode(n.id, {
       label: n.label, type0: n.type, folder: n.folder, projectId: n.projectId,
       x: n.x ?? Math.cos(a) * r, y: n.y ?? Math.sin(a) * r, fixed: n.pinned, pinned: n.pinned, hadPosition: n.x !== null,
-      size: (2.2 + Math.sqrt(degree) * 1.25) * s.nodeSize * (n.id === center ? 1.6 : 1),
+      size: (5 + Math.sqrt(degree) * 2.5) * s.nodeSize * (n.id === center ? 1.6 : 1),
       color: TYPE_COLOR[n.type] ?? "#888", degree,
     });
   }
@@ -97,4 +99,39 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
     });
   }
   return g;
+}
+
+export type GraphShape = "organic" | "circle" | "rings" | "spiral";
+
+/**
+ * Target positions for the geometric shapes (sigma rescales to fit, so units are arbitrary).
+ * circle: one ring, nodes grouped by colour with a gap between groups. rings: hubs in the middle, concentric
+ * rings outward by number of links. spiral: sunflower (golden angle) pattern, hubs in the centre.
+ */
+export function shapeLayout(g: Graph, shape: Exclude<GraphShape, "organic">): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  const byDegree = g.nodes().sort((a, b) => g.degree(b) - g.degree(a) || String(g.getNodeAttribute(a, "label")).localeCompare(String(g.getNodeAttribute(b, "label"))));
+  if (shape === "circle") {
+    const col = (k: string) => String(g.getNodeAttribute(k, "color") ?? "");
+    const order = [...byDegree].sort((a, b) => col(a).localeCompare(col(b)));
+    const GAP = 2; // empty slots between colour groups
+    let slot = 0;
+    const slots = order.map((k, i) => { if (i && col(k) !== col(order[i - 1]!)) slot += GAP; return slot++; });
+    const total = Math.max(1, slot + (new Set(order.map(col)).size > 1 ? GAP : 0));
+    order.forEach((k, i) => { const t = (slots[i]! / total) * Math.PI * 2 - Math.PI / 2; out.set(k, { x: Math.cos(t) * 100, y: Math.sin(t) * 100 }); });
+  } else if (shape === "rings") {
+    const SPACING = 14, GAP = 22;
+    let i = 0, ring = 0;
+    while (i < byDegree.length) {
+      const r = ring * GAP;
+      const cap = ring === 0 ? 1 : Math.max(6, Math.floor((2 * Math.PI * r) / SPACING));
+      const take = byDegree.slice(i, i + cap);
+      take.forEach((k, j) => { const t = (j / take.length) * Math.PI * 2 + ring * 0.6; out.set(k, { x: Math.cos(t) * r, y: Math.sin(t) * r }); });
+      i += take.length; ring++;
+    }
+  } else {
+    const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+    byDegree.forEach((k, i) => { const r = 10 * Math.sqrt(i + 0.5), t = i * GOLDEN; out.set(k, { x: Math.cos(t) * r, y: Math.sin(t) * r }); });
+  }
+  return out;
 }

@@ -14,6 +14,7 @@ Segundo cerebro para Windows con **una terminal de IA dentro**. Estética de Obs
 - **Grafo de conocimiento** con `[[enlaces]]`, etiquetas y comunidades.
 - **Actividad**: un calendario que muestra lo que se hizo cada día.
 - **Sincronización por wifi** entre tus dispositivos con Syncthing incluido (directa, cifrada, sin servidores).
+- **Tus chats de IA en todos tus equipos**: opcionalmente sincroniza las conversaciones de Claude Code y Codex por wifi y continúalas en el otro equipo.
 - **Actualizaciones automáticas**: Zinc avisa cuando hay una versión nueva en GitHub y se actualiza con un clic.
 
 <table>

@@ -2,11 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Sigma, { DEFAULT_STYLES } from "sigma";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import type Graph from "graphology";
-import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
 import { getSetting, setSetting } from "../../core/services/settings";
-import { buildGraph, DEFAULT_GRAPH_SETTINGS, TYPE_COLOR, TYPE_LABEL, type GraphSettings } from "../graphModel";
+import { buildGraph, DEFAULT_GRAPH_SETTINGS, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape } from "../graphModel";
+
+const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
+  { id: "organic", label: "Orgánico (fuerzas)", icon: Waypoints }, { id: "circle", label: "Círculo", icon: Circle },
+  { id: "rings", label: "Anillos", icon: Target }, { id: "spiral", label: "Espiral", icon: Orbit },
+];
+const MIN_RATIO = 0.03, MAX_RATIO = 6;
 import { useData, useDebounced } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
 import { Button, cx, Empty, IconButton, Input, Select, Toggle } from "../kit";
@@ -33,7 +39,7 @@ export default function GraphView() {
   if (!settings) return null;
   return (
     <div className="relative flex-1 min-h-0 flex">
-      <Canvas settings={settings} data={data.data ?? null} center={center} onCenter={(c) => go({ view: "graph", id: c ?? undefined })} />
+      <Canvas settings={settings} data={data.data ?? null} center={center} onCenter={(c) => go({ view: "graph", id: c ?? undefined })} onShape={(shape) => setSettings((s) => ({ ...s!, shape }))} />
       <Panels settings={settings} onChange={(p) => setSettings((s) => ({ ...s!, ...p }))} center={center} onExitLocal={() => go({ view: "graph" })} />
     </div>
   );
@@ -41,7 +47,7 @@ export default function GraphView() {
 
 interface Hover { node: string; x: number; y: number }
 
-function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings; data: { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> } | null; center: string | null; onCenter: (c: string | null) => void }) {
+function Canvas({ settings, data, center, onCenter, onShape }: { settings: GraphSettings; data: { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> } | null; center: string | null; onCenter: (c: string | null) => void; onShape: (s: GraphShape) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const sigma = useRef<Sigma | null>(null);
@@ -54,6 +60,9 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
   const [running, setRunning] = useState(false);
   const [full, setFull] = useState(false);
   const [theme, setThemeName] = useState(document.documentElement.dataset.theme);
+  const shapeRef = useRef(settings.shape);
+  shapeRef.current = settings.shape;
+  const anim = useRef(0);
   const toast = useUi((s) => s.toast);
   useEffect(() => { const f = (e: Event) => setThemeName((e as CustomEvent<string>).detail); window.addEventListener("zinc-theme", f); return () => window.removeEventListener("zinc-theme", f); }, []);
 
@@ -64,7 +73,7 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
 
   const persist = () => {
     const gr = graph.current;
-    if (!gr) return;
+    if (!gr || shapeRef.current !== "organic") return; // shapes are computed, only free layouts are saved
     const pos: { ref: string; x: number; y: number; pinned: boolean }[] = [];
     gr.forEachNode((k, a) => pos.push({ ref: k, x: a.x as number, y: a.y as number, pinned: !!a.pinned }));
     void savePositions(app.db, pos).catch(reportError);
@@ -82,14 +91,19 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
     graph.current = g;
     const fg = token("fg"), muted = token("muted"), faint = token("faint"), surface = token("surface");
     const edgeColor = theme === "light" ? "#b9c9cc" : "#2f5157";
-    g.forEachEdge((e, a) => g.setEdgeAttribute(e, "color", a.status === "suggested" ? (theme === "light" ? "#d9c9a0" : "#5a5038") : edgeColor));
+    // Links take a translucent tint of the node they leave from, so clusters read as colour fields.
+    const alpha = theme === "light" ? "80" : "70";
+    g.forEachEdge((e, a, _s, _t, sa) => {
+      const c = String(sa.color ?? "");
+      g.setEdgeAttribute(e, "color", a.status === "suggested" ? (theme === "light" ? "#d9c9a0" : "#5a5038") : /^#[0-9a-f]{6}$/i.test(c) ? c + alpha : edgeColor);
+    });
     const s = new Sigma(g, host.current, {
-      styles: { ...DEFAULT_STYLES, nodes: { ...DEFAULT_STYLES.nodes, labelColor: muted, backdropColor: surface, backdropShadowColor: "rgba(0,0,0,0.35)", labelFont: "Segoe UI, system-ui, sans-serif", labelSize: 12 } },
-      settings: { enableNodeDrag: true, labelRenderedSizeThreshold: settings.textFade, renderLabels: settings.labels, gestureTarget: "graph", hideEdgesOnMove: g.size > 15000, stagePadding: 40 },
+      styles: { ...DEFAULT_STYLES, nodes: { ...DEFAULT_STYLES.nodes, labelColor: muted, backdropColor: surface, backdropShadowColor: "rgba(0,0,0,0.45)", labelFont: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif", labelSize: 12 } },
+      settings: { enableNodeDrag: true, labelRenderedSizeThreshold: settings.textFade, renderLabels: settings.labels, gestureTarget: "graph", hideEdgesOnMove: g.size > 15000, stagePadding: 60, autoRescale: true, itemSizesReference: "screen", minCameraRatio: MIN_RATIO, maxCameraRatio: MAX_RATIO },
       nodeReducer: (key, _d, _a, state, _gs, gr) => {
         const focus = hovered.current ?? selectedRef.current;
         if (!focus || !gr.hasNode(focus)) return {};
-        if (key === focus) return { labelVisibility: "visible", zIndex: 2, labelColor: fg };
+        if (key === focus) return { labelVisibility: "visible", zIndex: 2, labelColor: fg, highlighted: true, size: (gr.getNodeAttribute(key, "size") as number) * 1.35 };
         if (gr.areNeighbors(key, focus)) return { labelVisibility: "visible", zIndex: 1, labelColor: fg };
         return state.isDragged ? {} : { color: faint, labelVisibility: "hidden", zIndex: 0, opacity: 0.35 };
       },
@@ -100,6 +114,18 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
       },
     });
     sigma.current = s;
+    // Our own wheel zoom: smooth for touchpads (pinch arrives as ctrl+wheel with tiny deltas; it would
+    // otherwise zoom the whole page) and proportional for mouse wheels, always around the cursor.
+    const el = host.current;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault(); e.stopPropagation();
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      const k = Math.exp(Math.max(-0.4, Math.min(0.4, dy * (e.ctrlKey ? 0.012 : 0.0022))));
+      const cam = s.getCamera(), r = el.getBoundingClientRect();
+      const ratio = Math.min(MAX_RATIO, Math.max(MIN_RATIO, cam.getState().ratio * k));
+      cam.setState(s.getViewportZoomedState({ x: e.clientX - r.left, y: e.clientY - r.top }, ratio));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false, capture: true });
     s.on("enterNode", ({ node, event }) => { hovered.current = node; setHover({ node, x: event.x, y: event.y }); s.refresh({ skipIndexation: true }); });
     s.on("leaveNode", () => { hovered.current = null; setHover(null); s.refresh({ skipIndexation: true }); });
     s.on("clickNode", ({ node }) => { selectedRef.current = node; setSelected(node); s.refresh({ skipIndexation: true }); });
@@ -113,13 +139,13 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
     });
 
     const big = g.order > 2000;
-    const fa2 = new FA2Layout(g, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: big, edgeWeightInfluence: settings.linkStrength, adjustSizes: false, linLogMode: false } });
+    const fa2 = new FA2Layout(g, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: big, edgeWeightInfluence: settings.linkStrength, adjustSizes: false, linLogMode: false, strongGravityMode: true } });
     layout.current = fa2;
     let needsLayout = false;
     g.forEachNode((_k, a) => { if (!a.hadPosition) needsLayout = true; });
-    if (needsLayout && g.order > 1) startLayout(Math.min(12000, 2500 + g.order * 2));
+    if (needsLayout && g.order > 1 && shapeRef.current === "organic") startLayout(Math.min(12000, 2500 + g.order * 2));
     if (center && g.hasNode(center)) { selectedRef.current = center; setSelected(center); }
-    return () => { fa2.kill(); layout.current = null; s.kill(); sigma.current = null; setRunning(false); };
+    return () => { el.removeEventListener("wheel", onWheel, { capture: true }); cancelAnimationFrame(anim.current); fa2.kill(); layout.current = null; s.kill(); sigma.current = null; setRunning(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [g, theme]);
 
@@ -135,10 +161,36 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
     const gr = graph.current;
     if (!gr || !layout.current) return;
     layout.current.kill();
-    layout.current = new FA2Layout(gr, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: gr.order > 2000, edgeWeightInfluence: settings.linkStrength } });
-    startLayout(4000);
+    layout.current = new FA2Layout(gr, { settings: { gravity: settings.gravity, scalingRatio: settings.repulsion, slowDown: settings.slowDown, barnesHutOptimize: gr.order > 2000, edgeWeightInfluence: settings.linkStrength, strongGravityMode: true } });
+    if (shapeRef.current === "organic") startLayout(4000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.gravity, settings.repulsion, settings.slowDown, settings.linkStrength]);
+
+  // Shapes: nodes glide to their place (ease-out), then the camera re-frames. Back to "organic" the forces take over.
+  const lastShape = useRef<GraphShape>(settings.shape);
+  useEffect(() => {
+    const gr = graph.current, s = sigma.current;
+    if (!gr || !s || !g) return;
+    const prev = lastShape.current;
+    lastShape.current = settings.shape;
+    if (settings.shape === "organic") { if (prev !== "organic") startLayout(5000); return; }
+    if (layout.current?.isRunning()) layout.current.stop();
+    setRunning(false);
+    const to = shapeLayout(gr, settings.shape);
+    const from = new Map<string, [number, number]>();
+    gr.forEachNode((k, a) => from.set(k, [a.x as number, a.y as number]));
+    const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t0 = performance.now(), ms = instant ? 0 : 900;
+    cancelAnimationFrame(anim.current);
+    const step = (t: number) => {
+      const p = ms ? Math.min(1, (t - t0) / ms) : 1, e = 1 - (1 - p) ** 3;
+      gr.forEachNode((k) => { const f = from.get(k)!, d = to.get(k); if (d) gr.mergeNodeAttributes(k, { x: f[0] + (d.x - f[0]) * e, y: f[1] + (d.y - f[1]) * e }); });
+      if (p < 1) anim.current = requestAnimationFrame(step);
+      else { s.refresh(); void s.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 400 }); } // full refresh re-measures the bounds so the shape fits
+    };
+    anim.current = requestAnimationFrame(step);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.shape, g, theme]);
 
   useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener("fullscreenchange", f); return () => document.removeEventListener("fullscreenchange", f); }, []);
   const toggleFull = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void wrap.current?.requestFullscreen().catch(() => toast("Pantalla completa no disponible", "error")); };
@@ -167,12 +219,14 @@ function Canvas({ settings, data, center, onCenter }: { settings: GraphSettings;
   const sel = selected && gr?.hasNode(selected) ? { id: selected, a: gr.getNodeAttributes(selected), neighbours: gr.neighbors(selected) } : null;
 
   return (
-    <div ref={wrap} className="relative flex-1 min-w-0 min-h-0" style={{ background: "var(--z-graph-bg)" }}>
-      <div ref={host} className="absolute inset-0" aria-label="Grafo de conocimiento" role="img" />
+    <div ref={wrap} className="z-graph relative flex-1 min-w-0 min-h-0">
+      <div ref={host} className="absolute inset-0 touch-none" aria-label="Grafo de conocimiento" role="img" />
       {g && g.order === 0 && <div className="absolute inset-0 grid place-items-center"><Empty icon={Network} title={settings.search ? "Ningún nodo coincide con la búsqueda" : "El grafo está vacío"}>Crea notas con [[enlaces]], importa documentos o activa etiquetas y tareas en los filtros.</Empty></div>}
       <div className="absolute left-3 top-3 flex items-center gap-1 rounded-z border border-line bg-surface/90 p-0.5 backdrop-blur">
-        <IconButton icon={running ? Pause : Play} label={running ? "Detener la simulación" : "Reanudar la simulación"} onClick={() => (running ? stopLayout() : startLayout())} />
-        <IconButton icon={RotateCcw} label="Reorganizar (borra posiciones no fijadas)" onClick={() => void resetLayout()} />
+        {SHAPES.map((sh) => <IconButton key={sh.id} icon={sh.icon} label={sh.label} active={settings.shape === sh.id} aria-pressed={settings.shape === sh.id} onClick={() => onShape(sh.id)} />)}
+        <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+        <IconButton icon={running ? Pause : Play} label={running ? "Detener la simulación" : "Reanudar la simulación"} onClick={() => (running ? stopLayout() : settings.shape !== "organic" ? onShape("organic") : startLayout())} />
+        <IconButton icon={RotateCcw} label="Reorganizar (borra posiciones no fijadas)" onClick={() => { if (settings.shape !== "organic") onShape("organic"); void resetLayout(); }} />
         <IconButton icon={Crosshair} label="Centrar vista" onClick={() => void sigma.current?.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 300 })} />
         <IconButton icon={full ? Minimize2 : Maximize2} label={full ? "Salir de pantalla completa" : "Pantalla completa"} onClick={toggleFull} />
         <span className="px-2 text-[11px] text-faint">{g ? `${g.order} nodos · ${g.size} enlaces` : "Cargando…"}</span>

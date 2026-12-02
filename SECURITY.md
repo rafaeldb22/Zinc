@@ -44,3 +44,9 @@ Proyecto personal: abre una incidencia privada con el propietario del repositori
 - `gh_api` solo llega a `https://api.github.com` y rechaza rutas con esquema, host, `..` o espacios.
 - Los comandos git se ejecutan sin shell (argumentos separados) y solo en carpetas que son repositorios (`.git`); los mensajes de commit no se interpretan.
 - La IA trabaja en una copia local; nada llega a GitHub hasta que el usuario pulsa Push.
+
+## Conversaciones de IA (0.4, opcional)
+
+- Desactivado por defecto. Al activarlo se sincronizan solo `~/.claude/projects` y `~/.codex/sessions`, con los mismos dispositivos emparejados y las mismas garantías (solo red local, TLS, papelera de 14 días).
+- Nunca viajan `~/.claude/.credentials.json`, `~/.codex/auth.json`, ajustes ni el índice SQLite de Codex.
+- Las conversaciones pueden contener todo lo que se haya escrito o leído en ellas: actívalo solo entre equipos tuyos.

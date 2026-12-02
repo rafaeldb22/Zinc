@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { addDevice, configureSync, isDeviceId, removeDevice, syncStatus } from "../../core/sync";
+import { useUpdates } from "../updates";
+import { addDevice, chatSyncEnabled, configureSync, isDeviceId, removeDevice, setChatSync, shareWorkFolder, syncStatus, type WorkFolder } from "../../core/sync";
 import { app } from "../../app";
 import { loadAiConfig, loadBudget, loadPricing } from "../../ai/client";
 import { makeProvider } from "../../ai/providers";
@@ -348,9 +349,14 @@ function Shortcuts() {
 function About() {
   const info = useData(() => app.platform.dataInfo(), []);
   const version = useData(() => getVersion(), []);
+  const { update, checking, check, install, progress } = useUpdates();
   return (
     <div className="text-[13px] space-y-2">
-      <p><span className="font-semibold">Zinc</span> {version.data} · segundo cerebro local con terminal de IA. Las actualizaciones se comprueban solas al abrir la app.</p>
+      <p><span className="font-semibold">Zinc</span> {version.data} · segundo cerebro local con terminal de IA. Las actualizaciones se comprueban solas al abrir la app y cada 6 horas.</p>
+      <div className="flex items-center gap-2 py-1">
+        <Button icon={RefreshCw} disabled={checking || progress !== null} onClick={() => void check(true)}>{checking ? "Buscando…" : "Buscar actualizaciones"}</Button>
+        {update && <Button variant="primary" icon={Download} disabled={progress !== null} onClick={() => void install()}>{progress === null ? `Instalar ${update.version}` : `Descargando… ${progress}%`}</Button>}
+      </div>
       <p className="text-muted text-xs">Esquema de base de datos v{SCHEMA_VERSION} · datos en {info.data?.dataDir}</p>
       <p className="text-muted text-xs">Local primero: todos los datos viven en este equipo. Las integraciones externas son opcionales y requieren tu autorización.</p>
     </div>
@@ -365,11 +371,22 @@ function SyncSettings() {
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [copied, setCopied] = useState(false);
+  const [chats, setChats] = useState<boolean | null>(null);
+  const [folders, setFolders] = useState<{ others: number; mismatches: WorkFolder[] } | null>(null);
+  // While chat sync is on, keep comparing working folders with the other devices (their answer arrives via sync).
+  useEffect(() => {
+    if (!chats || !vault.data) { setFolders(null); return; }
+    let stop = false;
+    const check = () => void shareWorkFolder(vault.data!).then((f) => !stop && setFolders(f), () => {});
+    check();
+    const t = setInterval(check, 10000);
+    return () => { stop = true; clearInterval(t); };
+  }, [chats, vault.data]);
   useEffect(() => {
     if (!vault.data) return;
     let stop = false;
     const refresh = () => syncStatus().then((s) => { if (!stop) { setStatus(s); setError(null); } }, (e) => !stop && setError(String(e)));
-    void configureSync(vault.data).then(refresh, (e) => setError(String(e)));
+    void configureSync(vault.data).then(() => { void chatSyncEnabled().then((v) => !stop && setChats(v)); return refresh(); }, (e) => setError(String(e)));
     const t = setInterval(refresh, 4000);
     return () => { stop = true; clearInterval(t); };
   }, [vault.data]);
@@ -422,6 +439,25 @@ function SyncSettings() {
           <Field label="Nombre" className="w-44"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Portátil" /></Field>
           <Button icon={Plus} disabled={!isDeviceId(id)} onClick={() => void add(id, name)}>Añadir</Button>
         </div>
+      </Group>
+      <Group title="Conversaciones de Claude Code y Codex" desc="Empieza un chat en un equipo y continúalo en el otro (botón «Continuar chat» de la terminal). Actívalo en los dos equipos.">
+        <Toggle checked={!!chats} disabled={chats === null} label="Sincronizar también las conversaciones"
+          onChange={async (on) => { try { await setChatSync(vault.data!, on); setChats(on); toast(on ? "Activado. Actívalo también en el otro equipo, con la bóveda en la misma carpeta" : "Las conversaciones ya no se sincronizan (se conservan en cada equipo)", "success"); } catch (e) { reportError(e); } }} />
+        {chats && folders && (
+          <div role="status" className={cx("z-fade rounded-z border px-3 py-2 text-xs space-y-1",
+            folders.mismatches.length ? "border-warn/40 bg-warn/10" : folders.others ? "border-ok/40 bg-ok/10" : "border-line bg-surface")}>
+            {!folders.others && <p>Esperando al otro equipo: activa este interruptor también allí. Los dos deben trabajar en la misma carpeta: <code>{vault.data}</code></p>}
+            {!!folders.others && !folders.mismatches.length && <p className="text-ok">Los equipos trabajan en la misma carpeta (<code>{vault.data}</code>): los chats se pueden continuar en cualquiera.</p>}
+            {folders.mismatches.map((m) => (
+              <p key={m.id}><b>{m.name}</b> trabaja en <code>{m.folder}</code> y este equipo en <code>{vault.data}</code>. Para continuar los chats, pon la bóveda en la misma ruta en los dos (Configuración → Datos y copias → carpeta de datos).</p>
+            ))}
+          </div>
+        )}
+        <ul className="text-xs text-muted list-disc pl-5 space-y-1">
+          <li>Solo viajan las conversaciones (<code>.claude\projects</code> y <code>.codex\sessions</code>). Tus inicios de sesión y ajustes no salen de cada equipo.</li>
+          <li>Claude agrupa los chats por carpeta: para continuar uno, ábrelo en la misma ruta en los dos equipos (por ejemplo la bóveda o <code>develop\Zinc</code>).</li>
+          <li>Usa cada conversación en un equipo a la vez: si se escribe a la vez en los dos, Syncthing guarda ambas versiones sin mezclarlas.</li>
+        </ul>
       </Group>
       <Group title="Seguridad">
         <ul className="text-xs text-muted list-disc pl-5 space-y-1">

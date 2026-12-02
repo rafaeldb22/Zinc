@@ -6,7 +6,7 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { FolderOpen, Play, RotateCcw, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Cpu, FolderOpen, History, Play, RotateCcw, Sparkles } from "lucide-react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
@@ -17,7 +17,60 @@ import { token } from "../theme";
 type Tool = "claude" | "codex";
 const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
 // Aliases the CLIs resolve to their current model; no versioned model names in code.
-const MODEL_HINTS: Record<Tool, string[]> = { claude: ["opus", "sonnet", "haiku"], codex: [] };
+const MODELS: Record<Tool, { id: string; label: string; desc: string }[]> = {
+  claude: [
+    { id: "", label: "Predeterminado", desc: "El que elija tu cuenta" },
+    { id: "opus", label: "Opus", desc: "El más capaz, para tareas difíciles" },
+    { id: "sonnet", label: "Sonnet", desc: "Equilibrio entre calidad y rapidez" },
+    { id: "haiku", label: "Haiku", desc: "El más rápido y ligero" },
+  ],
+  codex: [{ id: "", label: "Predeterminado", desc: "El de tu configuración de Codex" }],
+};
+
+/** Pill + animated popover to pick the model; "Otro" accepts any name the CLI understands. */
+function ModelPicker({ tool, value, onChange }: { tool: Tool; value: string; onChange: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const known = MODELS[tool].find((m) => m.id === value);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const pick = (m: string) => { onChange(m); setOpen(false); };
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => { setCustom(known ? "" : value); setOpen((o) => !o); }}
+        className={cx("z-press group flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full border text-xs transition-colors duration-200",
+          open ? "border-accent/60 bg-accent/10 text-fg" : "border-line bg-surface text-muted hover:text-fg hover:border-accent/40")}>
+        <Cpu size={13} strokeWidth={1.75} className={cx("transition-colors", open || value ? "text-accent" : "")} aria-hidden />
+        <span key={value} className="z-fade font-medium">{known?.label ?? value}</span>
+        <ChevronDown size={13} strokeWidth={2} aria-hidden className={cx("transition-transform duration-200", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div role="listbox" aria-label="Modelo" className="z-pop absolute left-0 top-9 z-30 w-64 origin-top-left rounded-z border border-line bg-surface p-1 shadow-xl">
+          {MODELS[tool].map((m, i) => (
+            <button key={m.id || "default"} type="button" role="option" aria-selected={value === m.id} onClick={() => pick(m.id)}
+              style={{ animationDelay: `${i * 30}ms` }}
+              className={cx("z-fade flex w-full items-start gap-2 rounded-[4px] px-2 py-1.5 text-left transition-colors", value === m.id ? "bg-accent/15" : "hover:bg-surface-2")}>
+              <span className={cx("mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full transition-all duration-200", value === m.id ? "bg-accent text-accent-fg scale-100" : "scale-75 border border-line")}>
+                {value === m.id && <Check size={10} strokeWidth={3} aria-hidden />}
+              </span>
+              <span className="min-w-0"><span className="block text-xs font-medium text-fg">{m.label}</span><span className="block text-[11px] text-faint">{m.desc}</span></span>
+            </button>
+          ))}
+          <form className="mt-1 flex items-center gap-1 border-t border-line px-1 pt-1.5 pb-0.5" onSubmit={(e) => { e.preventDefault(); if (custom.trim()) pick(custom.trim()); }}>
+            <Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Otro modelo (nombre exacto)" aria-label="Otro modelo" className="h-6 text-xs flex-1" />
+            <Button size="sm" type="submit" disabled={!custom.trim()}>Usar</Button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const pref = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
@@ -26,12 +79,13 @@ const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
  * The command typed into the shell. Model names are user input: only allow CLI-safe characters.
  * `addDir` (the vault, when working in a repo) gives Claude access to it and, with the env set by pty.rs, its CLAUDE.md.
  */
-export function launchCommand(tool: Tool, model: string, addDir?: string): string {
+export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false): string {
   const m = model.trim();
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
   if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
-  if (tool === "codex") return `codex${m ? ` -m ${m}` : ""}`;
-  return `claude${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}`;
+  // Resume opens each CLI's own picker of past conversations (synced ones included).
+  if (tool === "codex") return `codex${resume ? " resume" : ""}${m ? ` -m ${m}` : ""}`;
+  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}`;
 }
 
 function theme() {
@@ -67,9 +121,9 @@ export default function Terminal({ active }: { active: boolean }) {
     setRunning(null);
   };
 
-  const launch = async (which: Tool = tool, m: string = model) => {
+  const launch = async (which: Tool = tool, m: string = model, resume = false) => {
     try {
-      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined);
+      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume);
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
       setRunning(which);
@@ -138,14 +192,9 @@ export default function Terminal({ active }: { active: boolean }) {
       <div className="flex items-center gap-2 h-11 px-3 border-b border-line bg-bg shrink-0">
         <Sparkles size={15} strokeWidth={1.75} className="text-accent" aria-hidden />
         <Segmented value={tool} onChange={pickTool} options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} />
-        <label className="flex items-center gap-1.5 text-xs text-muted">
-          Modelo
-          <Input list={`models-${tool}`} value={model} placeholder="predeterminado" className="w-36 h-6 text-xs"
-            onChange={(e) => { setModel(e.target.value); setPref(`zinc.term.model.${tool}`, e.target.value); }}
-            onKeyDown={(e) => { if (e.key === "Enter") void launch(); }} />
-          <datalist id={`models-${tool}`}>{MODEL_HINTS[tool].map((m) => <option key={m} value={m} />)}</datalist>
-        </label>
+        <ModelPicker tool={tool} value={model} onChange={(m) => { setModel(m); setPref(`zinc.term.model.${tool}`, m); }} />
         <Button size="sm" variant="primary" icon={Play} onClick={() => void launch()}>Iniciar {TOOL_LABEL[tool]}</Button>
+        <Button size="sm" icon={History} title="Elegir una conversación anterior (también las de tus otros equipos, si las sincronizas)" onClick={() => void launch(tool, model, true)}>Continuar chat</Button>
         {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" />{TOOL_LABEL[running]} en marcha</span>}
         <div className="ml-auto flex items-center gap-1">
           {cwd ? (

@@ -149,12 +149,23 @@ fn origin_of(config: &str) -> Option<String> {
             in_origin = line == "[remote \"origin\"]";
         } else if in_origin && line.starts_with("url") {
             let url = line.split_once('=')?.1.trim();
-            let rest = url.split("github.com").nth(1)?.trim_start_matches([':', '/']);
-            let rest = rest.trim_end_matches('/').trim_end_matches(".git");
-            return valid_full_name(rest).then(|| rest.to_lowercase());
+            return github_repo_of(url);
         }
     }
     None
+}
+
+/// `owner/name` (lowercase) of a remote URL whose host is exactly github.com, in the forms git uses:
+/// `https://github.com/o/n(.git)`, `ssh://git@github.com/o/n`, `git@github.com:o/n`.
+fn github_repo_of(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    let rest = ["https://github.com/", "ssh://git@github.com/", "git@github.com:"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map(|p| &url[p.len()..])?;
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    valid_full_name(rest).then(|| rest.to_lowercase())
 }
 
 fn roots(app: &AppHandle) -> Vec<PathBuf> {
@@ -214,10 +225,14 @@ pub async fn git_clone(app: AppHandle, full_name: String) -> Result<String, Stri
     .await
 }
 
+/// Overrides for the commands Zinc runs on its own (status every 2 s, diffs): a local `.git/config` could
+/// otherwise make them start programs (fsmonitor, external diff, textconv) without the user doing anything.
+const SAFE: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
+
 #[tauri::command]
 pub async fn git_status(dir: String) -> Result<String, String> {
     let d = repo_dir(&dir)?;
-    blocking(move || run("git", &["status", "--porcelain=v1", "-b", "-uall"], Some(&d), &[])).await
+    blocking(move || run("git", &[&SAFE[..], &["status", "--porcelain=v1", "-b", "-uall"]].concat(), Some(&d), &[])).await
 }
 
 #[tauri::command]
@@ -229,9 +244,9 @@ pub async fn git_diff(dir: String, file: String, untracked: bool) -> Result<Stri
     blocking(move || {
         if untracked {
             let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-            run("git", &["diff", "--no-index", "--", null, &file], Some(&d), &[1]) // exit 1 = there are differences
+            run("git", &[&SAFE[..], &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", null, &file]].concat(), Some(&d), &[1]) // exit 1 = there are differences
         } else {
-            run("git", &["diff", "HEAD", "--", &file], Some(&d), &[])
+            run("git", &[&SAFE[..], &["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", &file]].concat(), Some(&d), &[])
         }
     })
     .await
@@ -284,5 +299,10 @@ mod tests {
         assert_eq!(origin_of("[remote \"origin\"]\n url = git@github.com:a/b\n"), Some("a/b".into()));
         assert_eq!(origin_of("[remote \"upstream\"]\n url = https://github.com/a/b\n"), None);
         assert_eq!(origin_of("[remote \"origin\"]\n url = https://gitlab.com/a/b\n"), None);
+        for spoof in ["https://evil.com/github.com/a/b", "https://github.com.evil.com/a/b", "https://evilgithub.com/a/b", "git@evil.com:github.com/a/b"] {
+            assert_eq!(github_repo_of(spoof), None, "{spoof}");
+        }
+        assert_eq!(github_repo_of("ssh://git@github.com/a/b.git"), Some("a/b".into()));
+        assert_eq!(github_repo_of("https://GitHub.com/A/B/"), Some("a/b".into()));
     }
 }

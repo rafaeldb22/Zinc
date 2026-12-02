@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.4.0 · 2026-12-02
+
+### Añadido
+- **Conversaciones de Claude Code y Codex entre equipos**: interruptor en Configuración → Sincronización que comparte por wifi `.claude\projects` y `.codex\sessions` con tus dispositivos emparejados. Inicios de sesión, ajustes y el índice SQLite de Codex no salen de cada equipo.
+- **Misma carpeta en los dos equipos**: con la sincronización de conversaciones activada, cada equipo anota en la bóveda en qué carpeta trabaja; Configuración avisa si coinciden (los chats se pueden continuar) o si no y cómo arreglarlo.
+- **Selector de modelo nuevo** en la terminal: menú animado con Predeterminado, Opus, Sonnet y Haiku (con para qué sirve cada uno) y un campo para cualquier otro modelo.
+- **Grafo con formas**: además del orgánico, *Círculo* (agrupado por color), *Anillos* (las notas más conectadas en el centro) y *Espiral*; los nodos se deslizan hasta su sitio.
+- **Zoom con el touchpad** en el grafo: pellizcar acerca y aleja con suavidad alrededor del cursor (antes se ampliaba toda la ventana).
+- Grafo más bonito: enlaces teñidos del color de su nota, fondo con brillo y rejilla de puntos, nodo enfocado resaltado, notas sueltas que ya no salen disparadas a los bordes.
+- **Buscar actualizaciones** en Configuración → Acerca de, y aviso emergente con las novedades cuando sale una versión nueva (una vez por versión; el botón de la barra superior sigue ahí).
+- Botón **«Continuar chat»** en la terminal: abre el selector de conversaciones anteriores de Claude Code (`claude --resume`) o Codex (`codex resume`).
+
+### Seguridad
+- GitHub: las copias locales se reconocen solo si el servidor de su `origin` es exactamente `github.com` (antes bastaba con que la dirección contuviera ese texto).
+- Los `git status` y `git diff` automáticos de la pestaña «Cambios» desactivan `core.fsmonitor`, los programas de diff externos y `textconv`, para que una configuración local manipulada no pueda ejecutar nada sola.
+
 ## 0.3.0 · 2026-12-02
 
 ### Añadido

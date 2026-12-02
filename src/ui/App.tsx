@@ -3,6 +3,7 @@ import { boot } from "../app";
 import { Sidebar, RightPanelHost, CommandPalette, QuickCapture, GlobalHotkeys } from "./shell";
 import { TitleBar } from "./titlebar";
 import Terminal from "./views/Terminal";
+import { UpdatePrompt } from "./updates";
 import { Toaster, Button } from "./kit";
 import { useUi, type View } from "./store";
 import { listenForDrops } from "./importer";
@@ -69,6 +70,7 @@ export function App() {
       </div>
       <CommandPalette />
       <QuickCapture />
+      <UpdatePrompt />
       <Toaster />
     </div>
   );

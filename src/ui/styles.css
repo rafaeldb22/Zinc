@@ -154,3 +154,11 @@ input, textarea, select { font: inherit; color: inherit; }
 .z-wave > span { display: inline-block; animation: z-letter-wave 4s ease-in-out infinite; }
 .z-titlebar[data-blur] .z-logo, .z-titlebar[data-blur] .z-wave > span { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .z-logo, .z-wave > span { animation: none; } }
+
+/* Graph canvas: soft accent glow in the middle and a faint dot grid, fading to the plain background. */
+.z-graph {
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 45%, color-mix(in srgb, var(--z-accent) 9%, transparent), transparent 70%),
+    radial-gradient(circle, color-mix(in srgb, var(--z-fg) 7%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px,
+    var(--z-graph-bg);
+}

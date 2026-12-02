@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, matchGroup, DEFAULT_GRAPH_SETTINGS } from "../src/ui/graphModel";
+import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS } from "../src/ui/graphModel";
+import Graph from "graphology";
 import type { GraphData, GraphNode } from "../src/core/services/graph";
 
 const node = (id: string, label: string, type: GraphNode["type"] = "note", extra: Partial<GraphNode> = {}): GraphNode =>
@@ -45,5 +46,24 @@ describe("graph model", () => {
     const g = buildGraph({ data: { nodes, edges }, settings: { ...DEFAULT_GRAPH_SETTINGS, colorBy: "community" } });
     expect(g.order).toBe(10000);
     expect(performance.now() - t).toBeLessThan(5000);
+  });
+});
+
+describe("graph shapes", () => {
+  const g = new Graph({ type: "undirected" });
+  for (let i = 0; i < 40; i++) g.addNode(`n${i}`, { label: `N${i}`, color: i % 3 ? "#aaa" : "#bbb", x: 0, y: 0 });
+  for (let i = 1; i < 40; i++) g.addEdge("n0", `n${i}`);
+  it("places every node, on distinct points", () => {
+    for (const s of ["circle", "rings", "spiral"] as const) {
+      const p = shapeLayout(g, s);
+      expect(p.size).toBe(40);
+      expect(new Set([...p.values()].map((v) => `${v.x.toFixed(3)},${v.y.toFixed(3)}`)).size).toBe(40);
+    }
+  });
+  it("circle puts everything on one radius; rings and spiral put the hub in the middle", () => {
+    for (const v of shapeLayout(g, "circle").values()) expect(Math.hypot(v.x, v.y)).toBeCloseTo(100);
+    expect(shapeLayout(g, "rings").get("n0")).toEqual({ x: 0, y: 0 });
+    const sp = shapeLayout(g, "spiral"), r0 = Math.hypot(sp.get("n0")!.x, sp.get("n0")!.y);
+    for (const [k, v] of sp) if (k !== "n0") expect(Math.hypot(v.x, v.y)).toBeGreaterThan(r0);
   });
 });
