@@ -32,6 +32,7 @@ export function fakePlatform(files: Record<string, string> = {}): Platform & { s
       return c;
     },
     resolveExternal: async (root, rel) => { if (rel.split("/").includes("..")) throw new Error("ruta no permitida"); return `${root}/${rel}`; },
+    readPickedText: async (p) => { const c = files[p]; if (c === undefined) throw new Error("no existe"); return c; },
     writeText: async (p, c) => { written.set(p, c); },
     fetchUrl: no, secretSet: no, secretHas: async () => false, secretDelete: no,
     aiRequest: no, aiStream: no, dataInfo: no, setDataDir: no, backupCreate: no, backupVerify: no, backupRestore: no,

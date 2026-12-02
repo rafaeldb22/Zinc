@@ -24,6 +24,8 @@ export interface Platform {
   scanDir(root: string, recursive: boolean): Promise<DirEntry[]>;
   readExternalText(root: string, rel: string): Promise<string>;
   resolveExternal(root: string, rel: string): Promise<string>;
+  /** Reads a text file the user picked or dropped (access granted by the backend). */
+  readPickedText(path: string): Promise<string>;
   writeText(path: string, content: string): Promise<void>;
   fetchUrl(url: string): Promise<{ status: number; contentType: string; body: string; finalUrl: string }>;
   secretSet(name: string, value: string): Promise<void>;
@@ -54,6 +56,7 @@ export const tauriPlatform: Platform = {
   scanDir: (root, recursive) => invoke("dir_scan", { root, recursive }),
   readExternalText: (root, rel) => invoke("ext_read_text", { root, rel }),
   resolveExternal: (root, rel) => invoke("ext_resolve", { root, rel }),
+  readPickedText: (path) => invoke("picked_read_text", { path }),
   writeText: (path, content) => invoke("file_write_text", { path, content }),
   fetchUrl: (url) => invoke("url_fetch", { url }),
   secretSet: (name, value) => invoke("secret_set", { name, value }),

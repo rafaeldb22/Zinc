@@ -5,6 +5,7 @@ import type { Platform } from "../core/platform";
 import { bus } from "../core/bus";
 import { nowIso, uid } from "../core/util";
 import { notify } from "../core/services/personal";
+import { occurrencesBetween } from "../core/services/events";
 import { audit } from "../core/services/audit";
 import { HANDLERS, type AutomationContext } from "./handlers";
 
@@ -139,10 +140,29 @@ export async function tick(db: Db, platform: Platform, now = new Date(), recover
     }
     await runAutomation(db, platform, a, a.next_run_at);
   }
+  await eventReminders(db, now);
   // Enabled automations without a computed next run (e.g. after import) get one.
   for (const a of await db.query<Automation>("SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NULL")) {
     const n = nextRun(JSON.parse(a.schedule), now);
     if (n) await db.execute("UPDATE automations SET next_run_at = ? WHERE id = ?", [n.toISOString(), a.id]);
+  }
+}
+
+/** Notifies once per occurrence when its reminder time arrives (skips reminders more than 1 h late). */
+export async function eventReminders(db: Db, now = new Date()) {
+  const horizon = new Date(now.getTime() + 2 * 86400_000);
+  const occ = await occurrencesBetween(db, new Date(now.getTime() - 3600_000), horizon);
+  for (const o of occ) {
+    const m = o.event.reminder_min;
+    if (m == null) continue;
+    const at = o.start.getTime() - m * 60_000;
+    if (at > now.getTime() || now.getTime() - at > 3600_000) continue;
+    const key = `reminded.${o.key}`;
+    const [seen] = await db.query("SELECT 1 FROM settings WHERE key = ?", [key]);
+    if (seen) continue;
+    await db.execute("INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)", [key, "true", nowIso()]);
+    const when = o.event.all_day ? "hoy" : o.start.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+    await notify(db, `Recordatorio: ${o.event.title}`, `${when}${o.event.location ? ` · ${o.event.location}` : ""}`, "info", `event:${o.event.id}`);
   }
 }
 

@@ -238,6 +238,12 @@ pub fn ext_read_text(access: State<Access>, root: String, rel: String) -> Result
 }
 
 #[tauri::command]
+pub fn picked_read_text(access: State<Access>, path: String) -> Result<String, String> {
+    access.check(Path::new(&path))?;
+    read_text(Path::new(&path))
+}
+
+#[tauri::command]
 pub fn ext_resolve(access: State<Access>, root: String, rel: String) -> Result<String, String> {
     access.check(Path::new(&root))?;
     Ok(contained(Path::new(&root), &rel)?.to_string_lossy().into_owned())

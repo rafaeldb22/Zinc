@@ -92,3 +92,21 @@ describe("goals & memory", () => {
     expect((await activeMemories(db)).map((m) => m.content)).toEqual(["Vivo en Madrid"]);
   });
 });
+
+describe("event reminders", () => {
+  it("notifies once when the reminder time arrives", async () => {
+    const { eventReminders } = await import("../src/automations/engine");
+    const { createEvent } = await import("../src/core/services/events");
+    const { listNotifications } = await import("../src/core/services/personal");
+    const db = await freshDb();
+    const start = new Date("2026-12-02T10:00:00Z");
+    await createEvent(db, { title: "Tutoría", start_at: start.toISOString(), end_at: new Date(start.getTime() + 3600_000).toISOString(), reminder_min: 30 });
+    await eventReminders(db, new Date("2026-12-02T09:00:00Z")); // too early
+    expect(await listNotifications(db)).toHaveLength(0);
+    await eventReminders(db, new Date("2026-12-02T09:31:00Z"));
+    await eventReminders(db, new Date("2026-12-02T09:32:00Z"));
+    const n = await listNotifications(db);
+    expect(n).toHaveLength(1);
+    expect(n[0]!.title).toContain("Tutoría");
+  });
+});

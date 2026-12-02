@@ -91,6 +91,7 @@ pub fn run() {
             files::dir_scan,
             files::ext_read_text,
             files::ext_resolve,
+            files::picked_read_text,
             files::file_write_text,
             files::url_fetch,
             files::backup_create,
