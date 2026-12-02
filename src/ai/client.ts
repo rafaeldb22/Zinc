@@ -31,6 +31,8 @@ export interface RunOptions {
   requiresLocal?: boolean;
   prefer?: { provider: ProviderId; model: string };
   automationId?: string | null;
+  /** Upper bound for this single call (per-automation budgets). Free calls always fit. */
+  maxCostUsd?: number;
   /** Asked before a paid call above the confirmation threshold. Missing → refuse. */
   confirm?: (info: { provider: ProviderId; model: string; usd: number }) => Promise<boolean>;
 }
@@ -107,6 +109,7 @@ async function gate(db: Db, config: AiConfig, budget: BudgetConfig, pricing: Pri
   const est = estimateCost(config, pricing, c.provider, c.model, inTokens, Math.min(o.maxTokens ?? 2048, 2048));
   const d = checkBudget(budget, await currentSpend(db, c.provider), est, c.provider);
   if (!d.ok) return d.reason;
+  if (o.maxCostUsd !== undefined && !est.free && est.usd > o.maxCostUsd) return `excede el presupuesto de esta automatización (${o.maxCostUsd.toFixed(2)} USD)`;
   if (d.confirm) {
     const yes = o.confirm ? await o.confirm({ provider: c.provider, model: c.model, usd: est.usd }) : false;
     if (!yes) return "operación de pago no confirmada";

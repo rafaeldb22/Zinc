@@ -154,5 +154,11 @@ mod tests {
         assert!(crate::files::check_public_url("http://192.168.1.1/x").is_err());
         assert!(crate::files::check_public_url("http://[::1]:80/").is_err());
         assert!(crate::files::check_public_url("https://example.com/a").is_ok());
+        assert!(crate::files::check_public_url("http://[::ffff:127.0.0.1]/").is_err());
+        assert!(crate::files::check_public_url("http://[::ffff:10.0.0.1]/").is_err());
+        assert!(crate::files::check_public_url("http://100.64.1.1/").is_err());
+        assert!(crate::files::check_public_url("http://0.1.2.3/").is_err());
+        assert!(crate::files::check_public_url("http://224.0.0.1/").is_err());
+        assert!(crate::files::check_public_url("http://8.8.8.8/").is_ok());
     }
 }

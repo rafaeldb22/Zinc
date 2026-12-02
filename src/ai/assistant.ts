@@ -178,9 +178,12 @@ async function runReadTool(db: Db, tool: string, a: Record<string, unknown>, ext
     case "graph_neighbors": {
       const d = await findDocByTitle(db, String(a.title));
       if (!d || !externalSafe(d.privacy)) return "No existe ese documento o está restringido.";
-      const g = neighbourhood(await loadGraph(db, { tags: true }), `doc:${d.id}`, a.depth === 2 ? 2 : 1);
+      // Blocked documents are removed before walking, so the traversal can't pass through them.
       const blocked = await blockedDocRefs(db, externalSafe);
-      return j(g.nodes.filter((n) => n.id !== `doc:${d.id}` && !blocked.has(n.id)).slice(0, 50).map((n) => ({ titulo: n.label, tipo: n.type })));
+      const full = await loadGraph(db, { tags: true });
+      const visible = { nodes: full.nodes.filter((n) => !blocked.has(n.id)), edges: full.edges.filter((e) => !blocked.has(e.source) && !blocked.has(e.target)) };
+      const g = neighbourhood(visible, `doc:${d.id}`, a.depth === 2 ? 2 : 1);
+      return j(g.nodes.filter((n) => n.id !== `doc:${d.id}`).slice(0, 50).map((n) => ({ titulo: n.label, tipo: n.type })));
     }
     case "get_journal": {
       if (!externalSafe(await getSetting<string>(db, "privacy.journal", "private"))) return "El diario está restringido por la configuración de privacidad.";

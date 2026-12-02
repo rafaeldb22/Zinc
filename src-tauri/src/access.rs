@@ -18,6 +18,31 @@ fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
+fn resolve_strict(p: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return None;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if cur.exists() {
+            let mut base = cur.canonicalize().ok()?;
+            for part in tail.iter().rev() {
+                base.push(part);
+            }
+            return Some(base);
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(name), Some(parent)) => {
+                tail.push(name.to_os_string());
+                cur = parent.to_path_buf();
+            }
+            _ => return None,
+        }
+    }
+}
+
 impl Access {
     pub fn load(config_dir: &Path, data_dir: &Path) -> Self {
         let store = config_dir.join("roots.json");
@@ -52,10 +77,11 @@ impl Access {
         self.persist(&r);
     }
 
-    /// True when `p` is a granted file or lies inside a granted folder (after canonicalization,
-    /// so `..` and symlinks can't escape). For not-yet-existing files the parent is checked.
+    /// True when `p` is a granted file or lies inside a granted folder. Paths with `..` are refused
+    /// outright; the nearest existing ancestor is canonicalized (resolving symlinks) and only plain
+    /// components are re-appended. If canonicalization fails, access is denied.
     pub fn allows(&self, p: &Path) -> bool {
-        let c = if p.exists() { canon(p) } else { p.parent().map(|d| canon(d).join(p.file_name().unwrap_or_default())).unwrap_or_default() };
+        let Some(c) = resolve_strict(p) else { return false };
         if self.files.lock().unwrap().contains(&c) {
             return true;
         }
@@ -147,7 +173,10 @@ mod tests {
         a.grant_root(&root);
         assert!(a.allows(&root.join("sub/a.md")));
         assert!(a.allows(&root.join("new.md")));
+        assert!(a.allows(&root.join("nueva/carpeta/x.md")));
         assert!(!a.allows(&root.join("sub/../../outside.md")));
+        assert!(!a.allows(&root.join("sub").join("..").join("..").join("x")));
+        assert!(!a.allows(Path::new("relative/x.md")));
         assert!(!a.allows(Path::new("C:\\Windows\\win.ini")));
         let reloaded = Access::load(&tmp, &tmp);
         assert!(reloaded.allows(&root.join("sub/a.md")));

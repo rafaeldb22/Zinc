@@ -280,6 +280,7 @@ pub async fn url_fetch(url: String) -> Result<Fetched, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .redirect(policy)
+        .dns_resolver(std::sync::Arc::new(PublicOnlyResolver))
         .user_agent("Zinc/0.1 (desktop)")
         .build()
         .map_err(|e| e.to_string())?;
@@ -313,13 +314,54 @@ pub fn check_public_url(raw: &str) -> Result<(), String> {
             let d = d.to_ascii_lowercase();
             d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local") || d.ends_with(".internal")
         }
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Some(url::Host::Ipv4(ip)) => !is_public_ip(std::net::IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => !is_public_ip(std::net::IpAddr::V6(ip)),
     };
     if blocked {
         return Err("no se permiten direcciones locales o privadas".into());
     }
     Ok(())
+}
+
+/// Public unicast only. IPv4-mapped/compatible IPv6 addresses are judged as IPv4.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+                || v4.is_multicast() || v4.is_documentation() || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)      // 100.64.0.0/10 CGNAT
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)   // 192.0.0.0/24
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)      // 198.18.0.0/15 benchmarking
+                || o[0] >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let s0 = v6.segments()[0];
+            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast()
+                || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80 || s0 == 0x2001 && v6.segments()[1] == 0x0db8)
+        }
+    }
+}
+
+/// DNS resolver that drops non-public addresses, so a public name can't resolve to the LAN and the
+/// connection uses exactly the addresses that passed the check (no rebinding window).
+struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.filter(|a| is_public_ip(a.ip())).collect();
+            if addrs.is_empty() {
+                return Err("el nombre resuelve a una dirección local o privada".into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 // ---------- backups ----------
