@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS } from "../src/ui/graphModel";
+import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS, shortLabel, hiddenLabels, comfortRatio } from "../src/ui/graphModel";
 import Graph from "graphology";
 import type { GraphData, GraphNode } from "../src/core/services/graph";
 
@@ -65,5 +65,34 @@ describe("graph shapes", () => {
     expect(shapeLayout(g, "rings").get("n0")).toEqual({ x: 0, y: 0 });
     const sp = shapeLayout(g, "spiral"), r0 = Math.hypot(sp.get("n0")!.x, sp.get("n0")!.y);
     for (const [k, v] of sp) if (k !== "n0") expect(Math.hypot(v.x, v.y)).toBeGreaterThan(r0);
+  });
+});
+
+describe("graph levels, names and spacing", () => {
+  it("draws higher levels bigger and shows the short name", () => {
+    const g = buildGraph({ data: { nodes: [node("doc:c", "Centro", "note", { level: "central" }), node("doc:d", "Hoja", "note", { level: "detalle" }), node("project:p", "Proyecto", "project")], edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    expect(g.getNodeAttribute("doc:c", "size")).toBeGreaterThan(g.getNodeAttribute("project:p", "size"));
+    expect(g.getNodeAttribute("project:p", "size")).toBeGreaterThan(g.getNodeAttribute("doc:d", "size"));
+    const long = buildGraph({ data: { nodes: [node("doc:l", "Que la IA local de Ollama trabaje organizando cosas por los grupos")], edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    expect((long.getNodeAttribute("doc:l", "label") as string).length).toBeLessThanOrEqual(27);
+    expect(long.getNodeAttribute("doc:l", "title")).toContain("Ollama");
+  });
+  it("cuts long titles at a word", () => {
+    expect(shortLabel("Zinc")).toBe("Zinc");
+    expect(shortLabel("Que la IA local de Ollama trabaje organizando")).toBe("Que la IA local de Ollama…");
+  });
+  it("hides a label that overlaps a bigger node's label or another node", () => {
+    const big = { key: "a", x: 100, y: 100, size: 10, width: 80, label: true };
+    const near = { key: "b", x: 105, y: 104, size: 5, width: 80, label: true };
+    const far = { key: "c", x: 400, y: 400, size: 5, width: 80, label: true };
+    const underLabel = { key: "d", x: 150, y: 100, size: 4, width: 20, label: true }; // its disc sits under a's label
+    const h = hiddenLabels([big, near, far, underLabel]);
+    expect(h.has("a")).toBe(true); // a's label covers d's node
+    expect(h.has("c")).toBe(false);
+    expect(hiddenLabels([big, far])).toEqual(new Set());
+  });
+  it("zooms in on big graphs only", () => {
+    expect(comfortRatio(10, 1000, 800)).toBe(1);
+    expect(comfortRatio(2000, 1000, 800)).toBeLessThan(0.5);
   });
 });

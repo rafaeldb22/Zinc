@@ -35,6 +35,54 @@ export const TYPE_LABEL: Record<NodeType, string> = {
   goal: "Objetivos", event: "Eventos", tag: "Etiquetas", concept: "Conceptos", person: "Personas", subject: "Asignaturas",
   source: "Fuentes", missing: "Sin crear",
 };
+// Graph levels from the vault's `nivel:` header: higher levels are drawn bigger. Projects count as `principal`.
+export const LEVEL_SIZE: Record<string, number> = { central: 2.4, principal: 1.7, subtema: 1.2, detalle: 0.85 };
+export const levelOf = (n: { level?: string | null; type: string }) => n.level && LEVEL_SIZE[n.level] ? n.level : n.type === "project" ? "principal" : null;
+
+/** Short label for the graph: long titles are cut at a word boundary so names read at a glance. */
+export function shortLabel(title: string, max = 26): string {
+  const t = title.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max + 1);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max * 0.5 ? cut.slice(0, sp) : t.slice(0, max)).replace(/[\s,.;:·-]+$/, "") + "…";
+}
+
+export interface LabelBox { key: string; x: number; y: number; size: number; width: number; label: boolean }
+/**
+ * Labels that would overlap another label or another node, in viewport pixels. Items come in priority order
+ * (biggest first); a label is shown only when its box is free, so crowded names appear as you zoom in.
+ * Sigma draws a label to the right of its node, vertically centred.
+ */
+export function hiddenLabels(items: LabelBox[], height = 14, pad = 3): Set<string> {
+  const CELL = 64;
+  const grid = new Map<string, { x1: number; y1: number; x2: number; y2: number; key: string }[]>();
+  const cells = (b: { x1: number; y1: number; x2: number; y2: number }) => {
+    const out: string[] = [];
+    for (let i = Math.floor(b.x1 / CELL); i <= Math.floor(b.x2 / CELL); i++) for (let j = Math.floor(b.y1 / CELL); j <= Math.floor(b.y2 / CELL); j++) out.push(`${i},${j}`);
+    return out;
+  };
+  const put = (b: { x1: number; y1: number; x2: number; y2: number; key: string }) => { for (const c of cells(b)) (grid.get(c) ?? grid.set(c, []).get(c)!).push(b); };
+  for (const n of items) put({ x1: n.x - n.size, y1: n.y - n.size, x2: n.x + n.size, y2: n.y + n.size, key: n.key });
+  const hidden = new Set<string>();
+  for (const n of items) {
+    if (!n.label) continue;
+    const b = { x1: n.x + n.size + pad, y1: n.y - height / 2, x2: n.x + n.size + pad + n.width, y2: n.y + height / 2, key: n.key };
+    const hit = cells(b).some((c) => grid.get(c)?.some((o) => o.key !== n.key && o.x1 < b.x2 && o.x2 > b.x1 && o.y1 < b.y2 && o.y2 > b.y1));
+    if (hit) hidden.add(n.key); else put(b);
+  }
+  return hidden;
+}
+
+/**
+ * Initial camera ratio so nodes keep a comfortable spacing: sigma fits the whole graph on screen, which squeezes
+ * big graphs together. With many nodes the view starts zoomed in (the shape is "bigger"); small graphs fit as usual.
+ */
+export function comfortRatio(nodes: number, width: number, height: number, spacing = 56): number {
+  if (nodes < 2 || width <= 0 || height <= 0) return 1;
+  return Math.min(1, Math.max(0.05, Math.min(width, height) / Math.sqrt(nodes) / spacing));
+}
+
 const COMMUNITY_COLORS = ["#a68bd8", "#d4b65c", "#d886a8", "#7cc4a4", "#6fa8dc", "#e09a5f", "#c9a0dc", "#8fbf8a", "#e0a0a0", "#7fb4c9"];
 
 /**
@@ -73,13 +121,14 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
   for (const n of nodes) {
     const degree = deg.get(n.id) ?? 0;
     if (!s.orphans && degree === 0 && n.id !== center) continue;
-    if (search && !n.label.toLowerCase().includes(search) && n.id !== center) continue;
+    if (search && !n.label.toLowerCase().includes(search) && !(n.title ?? "").toLowerCase().includes(search) && n.id !== center) continue;
     // Unknown positions start on a small random disc; ForceAtlas2 spreads them.
     const a = Math.random() * Math.PI * 2, r = Math.random() * 100;
+    const level = levelOf(n);
     g.addNode(n.id, {
-      label: n.label, type0: n.type, folder: n.folder, projectId: n.projectId,
+      label: shortLabel(n.label), title: n.title ?? n.label, level, type0: n.type, folder: n.folder, projectId: n.projectId,
       x: n.x ?? Math.cos(a) * r, y: n.y ?? Math.sin(a) * r, fixed: n.pinned, pinned: n.pinned, hadPosition: n.x !== null,
-      size: (5 + Math.sqrt(degree) * 2.5) * s.nodeSize * (n.id === center ? 1.6 : 1),
+      size: (5 + Math.sqrt(degree) * 2.5) * s.nodeSize * (level ? LEVEL_SIZE[level]! : 1) * (n.id === center ? 1.6 : 1),
       color: TYPE_COLOR[n.type] ?? "#888", degree,
     });
   }

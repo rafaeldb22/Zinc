@@ -11,7 +11,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
-import { Button, cx, IconButton, Input, Segmented } from "../kit";
+import { Button, cx, IconButton, Input, Segmented, Select } from "../kit";
 import { token } from "../theme";
 
 type Tool = "claude" | "codex";
@@ -84,11 +84,23 @@ export function launchCommand(tool: Tool, model: string, addDir?: string, resume
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
   if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
   // Resume opens each CLI's own picker of past conversations (synced ones included).
-  if (tool === "codex") return `codex${resume ? " resume" : ""}${m ? ` -m ${m}` : ""}`;
+  // --no-daemon: the npm build of Codex has no "complete local package" for the shared background server and fails to start.
+  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${m ? ` -m ${m}` : ""}`;
   return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}`;
 }
 
-function theme() {
+// Terminal colour schemes. "zinc" follows the app theme (light/dark); the rest are fixed.
+type TermScheme = { label: string; background: string; foreground: string; cursor: string; selectionBackground: string; black: string; red: string; green: string; yellow: string; blue: string; magenta: string; cyan: string; white: string; brightBlack: string };
+export const TERM_THEMES: Record<string, TermScheme> = {
+  medianoche: { label: "Medianoche", background: "#0f1420", foreground: "#d6deeb", cursor: "#82aaff", selectionBackground: "#2a3a5a", black: "#1b2233", red: "#ef6b73", green: "#9ece6a", yellow: "#e0af68", blue: "#82aaff", magenta: "#c792ea", cyan: "#7fdbca", white: "#d6deeb", brightBlack: "#5f6b85" },
+  bosque: { label: "Bosque", background: "#141a16", foreground: "#d3dccf", cursor: "#a7c080", selectionBackground: "#2e3b31", black: "#232a25", red: "#e67e80", green: "#a7c080", yellow: "#dbbc7f", blue: "#7fbbb3", magenta: "#d699b6", cyan: "#83c092", white: "#d3dccf", brightBlack: "#6b7a6e" },
+  ambar: { label: "Ámbar retro", background: "#140f08", foreground: "#ffb547", cursor: "#ffcc66", selectionBackground: "#4a3214", black: "#24190c", red: "#ff7a45", green: "#e8c15a", yellow: "#ffcc66", blue: "#d9a35b", magenta: "#ff9d6e", cyan: "#ffd58a", white: "#ffe2b0", brightBlack: "#8a6a3c" },
+  papel: { label: "Papel", background: "#f6f1e7", foreground: "#3b3a36", cursor: "#7c5cff", selectionBackground: "#ddd3c0", black: "#3b3a36", red: "#b5403a", green: "#4f7a3a", yellow: "#a1701f", blue: "#3864a8", magenta: "#8a4fa8", cyan: "#2f7f80", white: "#e9e2d4", brightBlack: "#8b867a" },
+};
+
+function theme(name: string) {
+  const t = TERM_THEMES[name];
+  if (t) { const { label: _l, ...colors } = t; return { ...colors, cursorAccent: t.background }; }
   return {
     background: token("term-bg"), foreground: token("fg"), cursor: token("accent"), cursorAccent: token("term-bg"),
     selectionBackground: token("selection"), black: "#1e1e1e", brightBlack: "#6f6f6f",
@@ -103,6 +115,8 @@ export default function Terminal({ active }: { active: boolean }) {
   const [tool, setTool] = useState<Tool>(() => pref("zinc.term.tool", "claude") as Tool);
   const [model, setModel] = useState(() => pref(`zinc.term.model.${pref("zinc.term.tool", "claude")}`, ""));
   const [running, setRunning] = useState<Tool | null>(null);
+  const [scheme, setScheme] = useState(() => pref("zinc.term.theme", "zinc"));
+  const schemeRef = useRef(scheme);
   const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
   const cwdRef = useRef<string | null>(null);
   const current = useRef<Channel<string> | null>(null);
@@ -134,7 +148,7 @@ export default function Terminal({ active }: { active: boolean }) {
   useEffect(() => {
     const t = new XTerm({
       fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13.5, lineHeight: 1.2, cursorBlink: true,
-      allowProposedApi: true, scrollback: 10000, theme: theme(),
+      allowProposedApi: true, scrollback: 10000, theme: theme(schemeRef.current),
     });
     const f = new FitAddon();
     t.loadAddon(f);
@@ -151,7 +165,7 @@ export default function Terminal({ active }: { active: boolean }) {
     const resize = t.onResize(({ cols, rows }) => { if (pty.current !== null) void invoke("pty_resize", { id: pty.current, cols, rows }).catch(() => {}); });
     const ro = new ResizeObserver(() => { if (host.current?.offsetParent) f.fit(); });
     ro.observe(host.current!);
-    const onTheme = () => { t.options.theme = theme(); };
+    const onTheme = () => { t.options.theme = theme(schemeRef.current); };
     window.addEventListener("zinc-theme", onTheme);
     f.fit();
     void spawn().catch(reportError);
@@ -185,16 +199,17 @@ export default function Terminal({ active }: { active: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
 
+  const pickScheme = (v: string) => { setScheme(v); schemeRef.current = v; setPref("zinc.term.theme", v); if (term.current) term.current.options.theme = theme(v); };
   const pickTool = (t: Tool) => { setTool(t); setPref("zinc.term.tool", t); setModel(pref(`zinc.term.model.${t}`, "")); };
 
   return (
-    <div className={cx("flex-1 min-h-0 flex-col bg-[var(--z-term-bg)]", active ? "flex z-view" : "hidden")}>
+    <div className={cx("flex-1 min-h-0 flex-col bg-[var(--z-term-bg)]", active ? "flex z-view" : "hidden")} style={TERM_THEMES[scheme] ? { background: TERM_THEMES[scheme].background } : undefined}>
       <div className="flex items-center gap-2 h-11 px-3 border-b border-line bg-bg shrink-0">
         <Sparkles size={15} strokeWidth={1.75} className="text-accent" aria-hidden />
         <Segmented value={tool} onChange={pickTool} options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} />
         <ModelPicker tool={tool} value={model} onChange={(m) => { setModel(m); setPref(`zinc.term.model.${tool}`, m); }} />
-        <Button size="sm" variant="primary" icon={Play} onClick={() => void launch()}>Iniciar {TOOL_LABEL[tool]}</Button>
-        <Button size="sm" icon={History} title="Elegir una conversación anterior (también las de tus otros equipos, si las sincronizas)" onClick={() => void launch(tool, model, true)}>Continuar chat</Button>
+        <IconButton icon={Play} label={`Iniciar ${TOOL_LABEL[tool]}`} onClick={() => void launch()} className="bg-accent text-accent-fg hover:bg-accent hover:text-accent-fg hover:brightness-110" />
+        <IconButton icon={History} label="Continuar un chat anterior (también los de tus otros equipos, si los sincronizas)" onClick={() => void launch(tool, model, true)} />
         {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" />{TOOL_LABEL[running]} en marcha</span>}
         <div className="ml-auto flex items-center gap-1">
           {cwd ? (
@@ -203,6 +218,10 @@ export default function Terminal({ active }: { active: boolean }) {
               <Button size="sm" onClick={() => void spawn().catch(reportError)}>Volver a la bóveda</Button>
             </>
           ) : <span className="text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
+          <Select aria-label="Tema de la terminal" title="Tema de la terminal" value={scheme} onChange={(e) => pickScheme(e.target.value)} className="h-7 text-xs w-auto">
+            <option value="zinc">Tema: Zinc</option>
+            {Object.entries(TERM_THEMES).map(([k, v]) => <option key={k} value={k}>Tema: {v.label}</option>)}
+          </Select>
           <IconButton icon={FolderOpen} label="Abrir la carpeta" onClick={() => { const d = cwd ?? vaultDir.data; if (d) void openPath(d).catch(reportError); }} />
           <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
         </div>

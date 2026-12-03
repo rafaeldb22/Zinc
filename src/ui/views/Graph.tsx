@@ -6,7 +6,7 @@ import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink
 import { app } from "../../app";
 import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
 import { getSetting, setSetting } from "../../core/services/settings";
-import { buildGraph, DEFAULT_GRAPH_SETTINGS, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape } from "../graphModel";
+import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape, type LabelBox } from "../graphModel";
 
 const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
   { id: "organic", label: "Orgánico (fuerzas)", icon: Waypoints }, { id: "circle", label: "Círculo", icon: Circle },
@@ -63,6 +63,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
   const shapeRef = useRef(settings.shape);
   shapeRef.current = settings.shape;
   const anim = useRef(0);
+  const hiddenLbl = useRef<Set<string>>(new Set());
   const toast = useUi((s) => s.toast);
   useEffect(() => { const f = (e: Event) => setThemeName((e as CustomEvent<string>).detail); window.addEventListener("zinc-theme", f); return () => window.removeEventListener("zinc-theme", f); }, []);
 
@@ -102,7 +103,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
       settings: { enableNodeDrag: true, labelRenderedSizeThreshold: settings.textFade, renderLabels: settings.labels, gestureTarget: "graph", hideEdgesOnMove: g.size > 15000, stagePadding: 60, autoRescale: true, itemSizesReference: "screen", minCameraRatio: MIN_RATIO, maxCameraRatio: MAX_RATIO },
       nodeReducer: (key, _d, _a, state, _gs, gr) => {
         const focus = hovered.current ?? selectedRef.current;
-        if (!focus || !gr.hasNode(focus)) return {};
+        if (!focus || !gr.hasNode(focus)) return hiddenLbl.current.has(key) ? { labelVisibility: "hidden" } : {};
         if (key === focus) return { labelVisibility: "visible", zIndex: 2, labelColor: fg, highlighted: true, size: (gr.getNodeAttribute(key, "size") as number) * 1.35 };
         if (gr.areNeighbors(key, focus)) return { labelVisibility: "visible", zIndex: 1, labelColor: fg };
         return state.isDragged ? {} : { color: faint, labelVisibility: "hidden", zIndex: 0, opacity: 0.35 };
@@ -126,6 +127,39 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
       cam.setState(s.getViewportZoomedState({ x: e.clientX - r.left, y: e.clientY - r.top }, ratio));
     };
     el.addEventListener("wheel", onWheel, { passive: false, capture: true });
+
+    // Hide labels that would overlap another label or node; recomputed (throttled) after each render, so they
+    // show up as you zoom in. Refreshes only when the set changes, so it settles instead of looping.
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (ctx) ctx.font = "12px Segoe UI Variable Text, Segoe UI, system-ui, sans-serif";
+    const widths = new Map<string, number>();
+    const textWidth = (t: string) => widths.get(t) ?? widths.set(t, ctx ? ctx.measureText(t).width : t.length * 6.5).get(t)!;
+    let relabelTimer = 0;
+    const relabel = () => {
+      relabelTimer = 0;
+      if (!s.getSetting("renderLabels")) { if (hiddenLbl.current.size) { hiddenLbl.current = new Set(); s.refresh({ skipIndexation: true }); } return; }
+      const { width, height } = s.getDimensions();
+      const threshold = s.getSetting("labelRenderedSizeThreshold");
+      const items: LabelBox[] = [];
+      g.forEachNode((k) => {
+        const d = s.getNodeDisplayData(k);
+        if (!d || d.visibility === "hidden") return;
+        const p = s.framedGraphToViewport(d), size = s.scaleSize(d.size);
+        if (p.x < -300 || p.y < -50 || p.x > width + 50 || p.y > height + 50) return;
+        items.push({ key: k, x: p.x, y: p.y, size, width: textWidth(String(d.label ?? "")), label: !!d.label && size >= threshold });
+      });
+      items.sort((a, b) => b.size - a.size);
+      const next = hiddenLabels(items);
+      const cur = hiddenLbl.current;
+      if (next.size === cur.size && [...next].every((k) => cur.has(k))) return;
+      hiddenLbl.current = next;
+      s.refresh({ skipIndexation: true });
+    };
+    s.on("afterRender", () => { if (!relabelTimer) relabelTimer = window.setTimeout(relabel, 90); });
+
+    // Big graphs start zoomed in so nodes are not squeezed together (sigma fits everything by default).
+    const dims = s.getDimensions();
+    s.getCamera().setState({ ratio: comfortRatio(g.order, dims.width, dims.height) });
     s.on("enterNode", ({ node, event }) => { hovered.current = node; setHover({ node, x: event.x, y: event.y }); s.refresh({ skipIndexation: true }); });
     s.on("leaveNode", () => { hovered.current = null; setHover(null); s.refresh({ skipIndexation: true }); });
     s.on("clickNode", ({ node }) => { selectedRef.current = node; setSelected(node); s.refresh({ skipIndexation: true }); });
@@ -145,7 +179,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
     g.forEachNode((_k, a) => { if (!a.hadPosition) needsLayout = true; });
     if (needsLayout && g.order > 1 && shapeRef.current === "organic") startLayout(Math.min(12000, 2500 + g.order * 2));
     if (center && g.hasNode(center)) { selectedRef.current = center; setSelected(center); }
-    return () => { el.removeEventListener("wheel", onWheel, { capture: true }); cancelAnimationFrame(anim.current); fa2.kill(); layout.current = null; s.kill(); sigma.current = null; setRunning(false); };
+    return () => { el.removeEventListener("wheel", onWheel, { capture: true }); clearTimeout(relabelTimer); cancelAnimationFrame(anim.current); fa2.kill(); layout.current = null; s.kill(); sigma.current = null; setRunning(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [g, theme]);
 
@@ -186,7 +220,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
       const p = ms ? Math.min(1, (t - t0) / ms) : 1, e = 1 - (1 - p) ** 3;
       gr.forEachNode((k) => { const f = from.get(k)!, d = to.get(k); if (d) gr.mergeNodeAttributes(k, { x: f[0] + (d.x - f[0]) * e, y: f[1] + (d.y - f[1]) * e }); });
       if (p < 1) anim.current = requestAnimationFrame(step);
-      else { s.refresh(); void s.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 400 }); } // full refresh re-measures the bounds so the shape fits
+      else { s.refresh(); const dm = s.getDimensions(); void s.getCamera().animate({ x: 0.5, y: 0.5, ratio: comfortRatio(gr.order, dm.width, dm.height), angle: 0 }, { duration: 400 }); } // full refresh re-measures the bounds so the shape fits
     };
     anim.current = requestAnimationFrame(step);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,12 +265,12 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
         <IconButton icon={full ? Minimize2 : Maximize2} label={full ? "Salir de pantalla completa" : "Pantalla completa"} onClick={toggleFull} />
         <span className="px-2 text-[11px] text-faint">{g ? `${g.order} nodos · ${g.size} enlaces` : "Cargando…"}</span>
       </div>
-      {hover && gr?.hasNode(hover.node) && <Preview node={hover.node} label={gr.getNodeAttribute(hover.node, "label") as string} type={gr.getNodeAttribute(hover.node, "type0") as string} degree={gr.degree(hover.node)} x={hover.x} y={hover.y} />}
+      {hover && gr?.hasNode(hover.node) && <Preview node={hover.node} label={(gr.getNodeAttribute(hover.node, "title") ?? gr.getNodeAttribute(hover.node, "label")) as string} type={gr.getNodeAttribute(hover.node, "type0") as string} degree={gr.degree(hover.node)} x={hover.x} y={hover.y} />}
       {sel && (
         <div className="absolute left-3 bottom-3 w-72 rounded-z border border-line bg-surface/95 p-3 text-xs shadow-lg backdrop-blur">
           <div className="flex items-start gap-1">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold truncate">{sel.a.label as string}</div>
+              <div className="text-[13px] font-semibold truncate" title={(sel.a.title ?? sel.a.label) as string}>{(sel.a.title ?? sel.a.label) as string}</div>
               <div className="text-faint">{TYPE_LABEL[sel.a.type0 as keyof typeof TYPE_LABEL]} · {sel.neighbours.length} conexiones{sel.a.pinned ? " · fijado" : ""}</div>
             </div>
             <IconButton icon={X} label="Deseleccionar" className="h-6 w-6" onClick={() => { selectedRef.current = null; setSelected(null); sigma.current?.refresh(); }} />

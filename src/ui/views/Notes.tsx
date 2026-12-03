@@ -34,8 +34,14 @@ export async function openOrCreateByTitle(title: string) {
 
 export default function Notes() {
   const { route, tabs, closeTab, go } = useUi();
-  const id = route.id ?? tabs.at(-1);
-  if (!id) return <NoNote />;
+  // No id (e.g. «Notas» in the sidebar) shows the list of all notes; open notes stay as tabs.
+  const id = route.id;
+  if (!id) return (
+    <div className="flex flex-col h-full min-h-0">
+      <Tabs active="" tabs={tabs} onClose={closeTab} onPick={(t) => go({ view: "notes", id: t })} />
+      <NoNote />
+    </div>
+  );
   return (
     <div className="flex flex-col h-full min-h-0">
       <Tabs active={id} tabs={tabs} onClose={closeTab} onPick={(t) => go({ view: "notes", id: t })} />
@@ -46,7 +52,7 @@ export default function Notes() {
 
 function NoNote() {
   const go = useUi((s) => s.go);
-  const recent = useData(() => app.db.query<{ id: string; title: string; updated_at: string }>("SELECT id, title, updated_at FROM documents WHERE kind IN ('note','idea') AND archived = 0 ORDER BY updated_at DESC LIMIT 20"), ["documents"]);
+  const recent = useData(() => app.db.query<{ id: string; title: string; updated_at: string }>("SELECT id, title, updated_at FROM documents WHERE kind IN ('note','idea') AND archived = 0 ORDER BY updated_at DESC LIMIT 2000"), ["documents"]);
   const create = async () => { try { const d = await createDoc(app.db, { title: "Nueva nota" }); go({ view: "notes", id: d.id }); } catch (e) { reportError(e); } };
   return (
     <>
@@ -74,7 +80,7 @@ function Tabs({ active, tabs, onClose, onPick }: { active: string; tabs: string[
     const rows = await app.db.query<{ id: string; title: string }>(`SELECT id, title FROM documents WHERE id IN (${tabs.map(() => "?").join(",")})`, tabs);
     return new Map(rows.map((r) => [r.id, r.title]));
   }, ["documents"], [tabs.join(",")]);
-  if (tabs.length <= 1) return null;
+  if (tabs.length <= (active ? 1 : 0)) return null;
   return (
     <div role="tablist" className="flex h-8 border-b border-line bg-sidebar overflow-x-auto shrink-0">
       {tabs.map((t) => (

@@ -5,6 +5,8 @@ export type NodeType = "doc" | "note" | "file" | "idea" | "link" | "task" | "pro
 export interface GraphNode {
   id: string; label: string; type: NodeType; folder: string; projectId: string | null;
   createdAt: string; views: number; x: number | null; y: number | null; pinned: boolean;
+  /** Full name (label may be the short `corto:` one) and graph level from the note's `nivel:` header. */
+  title?: string; level?: string | null;
 }
 export interface GraphEdge {
   id: string; source: string; target: string; kind: string; origin: string; status: string;
@@ -24,10 +26,13 @@ export async function loadGraph(db: Db, q: GraphQuery = {}): Promise<GraphData> 
     nodes.push({ id, label, type, folder: "", projectId: null, createdAt: "", views: 0, x: p?.x ?? null, y: p?.y ?? null, pinned: !!p?.pinned, ...extra });
   };
 
-  for (const d of await db.query<{ id: string; title: string; kind: string; folder: string; project_id: string | null; created_at: string; views: number }>(
-    "SELECT id, title, kind, folder, project_id, created_at, views FROM documents WHERE archived = 0")) {
-    add(`doc:${d.id}`, d.title, (["note", "file", "idea", "link"].includes(d.kind) ? d.kind : "doc") as NodeType,
-      { folder: d.folder, projectId: d.project_id, createdAt: d.created_at, views: d.views });
+  for (const d of await db.query<{ id: string; title: string; kind: string; folder: string; project_id: string | null; created_at: string; views: number; properties: string }>(
+    "SELECT id, title, kind, folder, project_id, created_at, views, properties FROM documents WHERE archived = 0")) {
+    let props: Record<string, unknown> = {};
+    try { props = JSON.parse(d.properties || "{}") as Record<string, unknown>; } catch { /* malformed header: no level/short name */ }
+    const short = typeof props.corto === "string" && props.corto.trim() ? props.corto.trim() : null;
+    add(`doc:${d.id}`, short ?? d.title, (["note", "file", "idea", "link"].includes(d.kind) ? d.kind : "doc") as NodeType,
+      { folder: d.folder, projectId: d.project_id, createdAt: d.created_at, views: d.views, title: d.title, level: typeof props.nivel === "string" ? props.nivel : null });
     if (d.project_id) edges.push(derived(`doc:${d.id}`, `project:${d.project_id}`, "project"));
   }
   for (const p of await db.query<{ id: string; name: string; created_at: string }>("SELECT id, name, created_at FROM projects WHERE status <> 'archived'")) {

@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.5.0 · 2026-12-03
+
+### Añadido
+- **Grafo por niveles**: las notas con `nivel:` en la cabecera (central, principal, subtema, detalle) se dibujan más grandes cuanto más alto es su nivel; los proyectos cuentan como principales.
+- **Nombres cortos en el grafo**: `corto:` en la cabecera de una nota cambia el nombre que muestra el grafo; los títulos largos se cortan por una palabra. El nombre completo sale al pasar el ratón y la búsqueda encuentra los dos.
+- **Temas de terminal**: Zinc (sigue el modo claro u oscuro), Medianoche, Bosque, Ámbar retro y Papel, desde la barra de la terminal.
+- El **logo de Zinc** de la barra de título lleva a Inicio.
+
+### Cambiado
+- Grafos grandes: la vista arranca con zoom para que los nodos no se amontonen (antes todo se apretaba para caber en pantalla).
+- Los nombres del grafo que taparían otro nombre u otro nodo se ocultan hasta que acercas el zoom.
+- «Notas» en la barra lateral abre la lista de todas las notas; las que tenías abiertas siguen como pestañas.
+- La terminal: botones de solo icono (▶ iniciar, historial para continuar un chat).
+- Zinc abre maximizado y admite ventanas desde 800×500, para pantallas pequeñas o con escala alta.
+
+### Arreglado
+- Codex no arrancaba desde la terminal con el Codex instalado por npm («this CLI has no complete local package»): Zinc lo lanza con `--no-daemon`.
+
 ## 0.4.0 · 2026-12-02
 
 ### Añadido

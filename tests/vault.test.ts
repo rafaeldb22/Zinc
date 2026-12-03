@@ -136,12 +136,12 @@ describe("terminal launch command", () => {
     const { launchCommand } = await import("../src/ui/views/Terminal");
     expect(launchCommand("claude", "")).toBe("claude");
     expect(launchCommand("claude", "opus")).toBe("claude --model opus");
-    expect(launchCommand("codex", "o4-mini")).toBe("codex -m o4-mini");
+    expect(launchCommand("codex", "o4-mini")).toBe("codex --no-daemon -m o4-mini");
     expect(() => launchCommand("claude", "opus; rm -rf /")).toThrow();
     expect(launchCommand("claude", "", "C:\\Users\\a b\\vault")).toBe("claude --add-dir 'C:\\Users\\a b\\vault'");
-    expect(launchCommand("codex", "", "C:\\v")).toBe("codex");
+    expect(launchCommand("codex", "", "C:\\v")).toBe("codex --no-daemon");
     expect(() => launchCommand("claude", "", "C:\\it's")).toThrow();
     expect(launchCommand("claude", "sonnet", undefined, true)).toBe("claude --resume --model sonnet");
-    expect(launchCommand("codex", "", undefined, true)).toBe("codex resume");
+    expect(launchCommand("codex", "", undefined, true)).toBe("codex resume --no-daemon");
   });
 });

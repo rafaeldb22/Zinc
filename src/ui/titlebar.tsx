@@ -21,7 +21,7 @@ function WinButton({ label, onClick, danger, children }: { label: string; onClic
 
 /** Checks GitHub Releases (latest.json) and offers a one-click update. */
 export function TitleBar() {
-  const { back, forward, goBack, goForward, setPalette, rightPanel, toggleRight } = useUi();
+  const { back, forward, goBack, goForward, go, setPalette, rightPanel, toggleRight } = useUi();
   const [max, setMax] = useState(false);
   const [focused, setFocused] = useState(true);
   useEffect(() => {
@@ -34,7 +34,9 @@ export function TitleBar() {
   return (
     <header data-tauri-drag-region data-blur={focused ? undefined : ""} className="z-titlebar flex items-center h-9 shrink-0 bg-titlebar border-b border-line select-none">
       <div data-tauri-drag-region className="flex items-center gap-2 pl-3 pr-2">
-        <img src="/zinc.svg" alt="" className="z-logo h-4 w-4 pointer-events-none" />
+        <button type="button" aria-label="Ir a Inicio" title="Inicio" onClick={() => go({ view: "home" })} className="z-press grid place-items-center rounded hover:bg-surface-2">
+          <img src="/zinc.svg" alt="" className="z-logo h-4 w-4 pointer-events-none" />
+        </button>
         {/* A slow wave across the name, like Oganesson's title: each letter a little behind the previous one. */}
         <span data-tauri-drag-region aria-label="Zinc" className="z-wave text-[12.5px] font-semibold tracking-wide text-fg">
           {[..."Zinc"].map((c, i) => <span key={i} aria-hidden style={{ animationDelay: `${i * -0.45}s` }}>{c}</span>)}
