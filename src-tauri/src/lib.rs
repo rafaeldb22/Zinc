@@ -7,6 +7,7 @@ mod pty;
 mod secrets;
 mod sync;
 mod vault;
+mod team;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -49,6 +50,7 @@ pub fn run() {
             app.manage(paths);
             app.manage(Resident(AtomicBool::new(false)));
             app.manage(pty::Ptys::default());
+            app.manage(team::TeamConnections::default());
             app.manage(github::Gh::default());
             app.manage(sync::Sync::default());
             app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
@@ -91,6 +93,11 @@ pub fn run() {
             vault::vault_asset_import,
             vault::vault_asset_write,
             vault::vault_asset_read,
+            team::team_spawn,
+            team::team_rpc,
+            team::team_close,
+            team::team_task,
+            team::team_log,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,

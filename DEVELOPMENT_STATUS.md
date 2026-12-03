@@ -1,5 +1,19 @@
 # Estado del desarrollo
 
+## Reparto entre sesiones Codex
+
+- Los equipos que eligen Codex para todos sus roles usan sesiones app-server en pestañas. El tablero conserva los encargos y las pestañas recuperan sus hilos al reiniciar.
+- Zinc valida fichas de Tareas/, registra la cola y la recepción, y comprueba el historial tras un acuse indeterminado. Las aprobaciones de comandos y cambios de archivos se muestran en la pestaña correspondiente.
+- El Coordinador inicia su primer turno al abrir un hilo nuevo. Si Codex deja una aprobación interrumpida al reiniciar, Zinc registra el aviso en la pestaña y en el tablero antes de continuar el reparto.
+- Verificado en 0.7.5: 91 pruebas de Vitest, 11 pruebas de Rust, compilación TypeScript/Vite y compilación de escritorio. En una instancia aislada de Zinc con Codex simulado se enviaron dos rondas a Programador y Revisor. Las cuatro entregas fueron únicas, la aprobación quedó en su pestaña y, tras reiniciar, el aviso quedó registrado antes de que saliera el encargo en cola.
+
+## Ajustes de interfaz del 2026-12-03
+
+- Centrado horizontal del panel de Segundo cerebro, incluida la vista sin sugerencias.
+- Ctrl+Tab y Ctrl+Mayús+Tab cambian entre pestañas de terminal.
+- El desplazamiento con dos dedos mueve el grafo. El pellizco y Ctrl+rueda acercan o alejan.
+- Verificado: 87 pruebas de Vitest, compilación TypeScript/Vite y git diff --check. Pendientes las pruebas en la app de escritorio con dos anchos de ventana, foco en la terminal y un touchpad físico.
+
 ## Documentación del 2026-12-03
 
 - Actualizados `ARCHITECTURE.md` y `DATABASE.md` según el código de la bóveda, terminal, sincronización y migraciones.

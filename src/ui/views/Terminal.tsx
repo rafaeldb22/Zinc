@@ -14,6 +14,7 @@ import { reportError, useUi } from "../store";
 import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
+import TeamPane from "./TeamPane";
 
 type Tool = "claude" | "codex";
 const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
@@ -120,18 +121,22 @@ export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool; brief:
     brief: "Eres el ORGANIZADOR. Guarda en notas las decisiones del equipo, ponles nivel, ↑ [[Padre]] y ## Mapa según CLAUDE.md, enlaza ideas y apunta en el Registro del plan de trabajo del proyecto lo que el equipo termine." },
 ];
 
-export function teamPrompt(role: RoleId, goal: string, members: string[]): string {
+export function teamPrompt(role: RoleId, goal: string, members: string[], connected = false): string {
   const r = ROLES.find((x) => x.id === role)!;
   return [
     `Trabajas en un equipo de IAs, cada una en su pestaña de la terminal de Zinc: ${members.join(", ")}.`,
     `Objetivo del equipo: ${goal.trim() || (role === "coordinador" ? "pregúntaselo al usuario" : "lo que el Coordinador reparta")}.`,
     r.brief,
     "Os coordináis por la nota «Tablero del equipo» de Notas/ (créala si no existe, como subtema del proyecto del objetivo): léela antes de empezar algo, apúntate en lo que coges y no toques lo que otro tiene en curso.",
-    role === "coordinador" ? "" : "Si aún no hay nada para ti, espera un minuto (Start-Sleep 60) y vuelve a mirar el tablero, hasta 10 veces.",
+    connected
+      ? role === "coordinador"
+        ? 'Para enviar un encargo, añade una línea al tablero con este formato: - zinc-reparto {"id":"identificador-nuevo","rol":"programador","tarea":"Tareas/Nombre.md"}. Usa un identificador nuevo por encargo y uno de los roles programador, revisor u organizador.'
+        : "Zinc te avisará cuando recibas un encargo. Atiende solo la ficha indicada en el mensaje de reparto."
+      : role === "coordinador" ? "" : "Si aún no hay nada para ti, espera un minuto (Start-Sleep 60) y vuelve a mirar el tablero, hasta 10 veces.",
   ].filter(Boolean).join(" ");
 }
 
-interface Start { tool: Tool; model: string; prompt: string; label: string }
+interface Start { tool: Tool; model: string; prompt: string; label: string; connectedRole?: RoleId }
 
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
 function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
@@ -145,8 +150,9 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
   const organiser = useData(async () => (await listAutomations(app.db)).find((a) => a.kind === "graph_organize") ?? null, ["automations"]);
   const chosen = ROLES.filter((r) => cfg[r.id].on);
   const launch = () => {
+    const connected = chosen.every((r) => cfg[r.id].tool === "codex");
     const names = chosen.map((r) => `${r.name} (${TOOL_LABEL[cfg[r.id].tool]})`);
-    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names), label: r.name })));
+    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names, connected), label: r.name, connectedRole: connected ? r.id : undefined })));
     setOpen(false);
   };
   const org = organiser.data;
@@ -228,21 +234,43 @@ function theme(name: string): Record<string, string> {
 
 /** Several terminals side by side as tabs, each its own shell (Claude in one, Codex in another…). */
 export default function Terminal({ active }: { active: boolean }) {
-  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
+  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>(() => {
+    try {
+      const restored = (JSON.parse(pref("zinc.team.open", "[]")) as Start[]).filter((start) => start.connectedRole);
+      return [{ id: 1, tool: null }, ...restored.map((start, i) => ({ id: i + 2, tool: start.tool, start }))];
+    } catch { return [{ id: 1, tool: null }]; }
+  });
   const [cur, setCur] = useState(1);
-  const next = useRef(2);
+  const next = useRef(tabs.length + 1);
   const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
   const team = (members: Start[]) => {
-    const fresh = members.map((start) => ({ id: next.current++, tool: null, start }));
+    const activeRoles = new Set(tabs.flatMap((tab) => tab.start?.connectedRole ? [tab.start.connectedRole] : []));
+    const selected = members.filter((member) => !member.connectedRole || !activeRoles.has(member.connectedRole));
+    if (!selected.length) return;
+    if (selected.some((member) => member.connectedRole)) {
+      setPref("zinc.team.open", JSON.stringify([...tabs.flatMap((tab) => tab.start?.connectedRole ? [tab.start] : []), ...selected]));
+    }
+    const fresh = selected.map((start) => ({ id: next.current++, tool: null, start }));
     setTabs((t) => [...t, ...fresh]); setCur(fresh[0]!.id);
   };
   const close = (id: number) => setTabs((t) => {
     const rest = t.filter((x) => x.id !== id);
+    if (t.some((tab) => tab.id === id && tab.start?.connectedRole)) {
+      setPref("zinc.team.open", JSON.stringify(rest.flatMap((tab) => tab.start?.connectedRole ? [tab.start] : [])));
+    }
     if (cur === id) setCur(rest[Math.max(0, t.findIndex((x) => x.id === id) - 1)]!.id);
     return rest;
   });
   return (
-    <div className={cx("flex-1 min-h-0 flex-col", active ? "flex" : "hidden")}>
+    <div className={cx("flex-1 min-h-0 flex-col", active ? "flex" : "hidden")} onKeyDownCapture={(e) => {
+      if (!active || tabs.length < 2 || e.key !== "Tab" || !e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setCur((id) => {
+        const index = tabs.findIndex((tab) => tab.id === id);
+        return tabs[(index + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]!.id;
+      });
+    }}>
       <div role="tablist" aria-label="Terminales" className="flex items-center gap-0.5 h-8 px-2 bg-bg border-b border-line shrink-0">
         {tabs.map((t, i) => (
           <div key={t.id} className={cx("group flex items-center h-6 rounded-z text-xs transition-colors", cur === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface")}>
@@ -255,7 +283,7 @@ export default function Terminal({ active }: { active: boolean }) {
         <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
         <div className="ml-auto"><TeamButton onLaunch={team} /></div>
       </div>
-      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
+      {tabs.map((t) => t.start?.connectedRole ? <TeamPane key={t.id} role={t.start.connectedRole} model={t.start.model} prompt={t.start.prompt} active={active && cur === t.id} /> : <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
     </div>
   );

@@ -31,7 +31,7 @@ export default function Brain() {
           { value: "memory", label: "Memoria" }, { value: "concepts", label: "Conceptos" }, { value: "loose", label: "Cabos sueltos" },
         ]} />
       </Header>
-      <div className="flex-1 overflow-auto p-4 max-w-4xl">
+      <div className="flex-1 overflow-auto p-4 w-full max-w-4xl mx-auto">
         {tab === "suggestions" && <Suggestions />}
         {tab === "memory" && <MemoryPanel />}
         {tab === "concepts" && <Concepts />}

@@ -117,14 +117,22 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
       },
     });
     sigma.current = s;
-    // Our own wheel zoom: smooth for touchpads (pinch arrives as ctrl+wheel with tiny deltas; it would
-    // otherwise zoom the whole page) and proportional for mouse wheels, always around the cursor.
+    // Pinch sends Ctrl+wheel, while ordinary scrolling pans in viewport coordinates.
     const el = host.current;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault(); e.stopPropagation();
-      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      const k = Math.exp(Math.max(-0.4, Math.min(0.4, dy * (e.ctrlKey ? 0.012 : 0.0022))));
-      const cam = s.getCamera(), r = el.getBoundingClientRect();
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? el.clientHeight : 1;
+      const dy = e.deltaY * unit;
+      const cam = s.getCamera();
+      if (!e.ctrlKey) {
+        const { x, y } = cam.getState();
+        const origin = s.viewportToFramedGraph({ x: 0, y: 0 });
+        const target = s.viewportToFramedGraph({ x: e.deltaX * unit, y: dy });
+        cam.setState({ x: x + target.x - origin.x, y: y + target.y - origin.y });
+        return;
+      }
+      const k = Math.exp(Math.max(-0.4, Math.min(0.4, dy * 0.012)));
+      const r = el.getBoundingClientRect();
       const ratio = Math.min(MAX_RATIO, Math.max(MIN_RATIO, cam.getState().ratio * k));
       cam.setState(s.getViewportZoomedState({ x: e.clientX - r.left, y: e.clientY - r.top }, ratio));
     };

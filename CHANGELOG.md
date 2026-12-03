@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.7.5 · 2026-12-03
+
+- El Coordinador puede repartir encargos a sesiones conectadas de Codex desde el tablero. Zinc guarda la cola y los acuses.
+- Las aprobaciones siguen en su pestaña. Zinc deja constancia en el tablero si el reinicio interrumpe una aprobación.
+- Ctrl+Tab y Ctrl+Mayús+Tab cambian de terminal. El desplazamiento con dos dedos mueve el grafo.
+
+
 ## 0.7.4 · 2026-12-03
 
 - Actualizada la documentación de arquitectura, esquema de datos y hoja de ruta.

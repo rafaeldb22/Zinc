@@ -55,6 +55,19 @@ Es una terminal real (PowerShell) abierta en la bóveda.
 
 > Abre la IA desde Zinc. Si la abres en otra carpeta, no lee el `CLAUDE.md` de la bóveda y no sabe que está en Zinc.
 
+
+### Reparto entre sesiones Codex
+
+En **Equipo de IA**, selecciona Codex para todos los roles que quieras conectar. Zinc abre una pestaña de sesión para cada rol y restaura esas pestañas al volver a abrir la aplicación. La primera vez que se abra un equipo conectado, el Coordinador recibe el objetivo indicado al lanzarlo.
+
+Para repartir desde la bóveda, crea una ficha Markdown con `tipo: tarea` en `Tareas/` y añade una línea al **Tablero del equipo**. Usa un identificador nuevo por encargo.
+
+```text
+- zinc-reparto {"id":"ronda-1-revisor","rol":"revisor","tarea":"Tareas/Revisar Zinc.md"}
+```
+
+Los destinos son `programador`, `revisor` y `organizador`. Cuando el destinatario está ocupado la ficha sigue en cola y Zinc registra el motivo en el tablero. Cada solicitud de aprobación de cambios o comandos aparece en la pestaña que la pidió. Si una aprobación queda interrumpida al reiniciar, Zinc registra la interrupción en el tablero antes de continuar el reparto. Si se pierde el acuse, Zinc consulta el historial y señala cualquier caso que requiera comprobar el hilo antes de emitir otro identificador.
+
 ## 4. Equipo de IA
 
 Varias IAs trabajando a la vez, cada una con un rol, en su propia pestaña.
@@ -134,7 +147,7 @@ Descripción de la tarea.
 
 ## 8. Grafo
 
-- **Moverse**: arrastra el fondo. **Zoom**: rueda del ratón, o pellizco con dos dedos en el touchpad.
+- **Moverse**: arrastra el fondo, usa la rueda del ratón o desliza dos dedos en el touchpad. **Zoom**: Ctrl+rueda o pellizco con dos dedos.
 - **Nodos**: arrastra uno y se queda fijo donde lo dejes. Clic lo selecciona y muestra sus vecinos; doble clic lo abre.
 - **Tamaño**: según el nivel (central > principal > subtema > detalle) y el número de enlaces.
 - **Formas** (botones de la izquierda): Orgánico (fuerzas), Círculo, Anillos, Espiral, Galaxias (un racimo por grupo de color), Árbol (por nivel, de arriba abajo) y Cuadrícula.
@@ -195,3 +208,4 @@ Zinc mira en GitHub si hay una versión nueva y se actualiza con un clic. Los ca
 | Ctrl+S | Guardar la nota. |
 | Ctrl+E | Editar / vista previa. |
 | Ctrl+C / Ctrl+V | Copiar / pegar en la terminal. |
+| Ctrl+Tab / Ctrl+Mayús+Tab | Siguiente / anterior pestaña de terminal. |
