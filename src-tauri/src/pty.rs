@@ -140,8 +140,14 @@ fn claude_settings(dir: &std::path::Path) -> std::io::Result<String> {
     let script = dir.join("zinc-statusline.js");
     std::fs::write(&script, include_str!("statusline.js"))?;
     let settings = dir.join("claude-settings.json");
-    let command = format!("node \"{}\"", script.display());
-    std::fs::write(&settings, serde_json::json!({ "statusLine": { "type": "command", "command": command } }).to_string())?;
+    // Absolute path to node: Claude may run in a cloned repo, and a bare `node` would also be looked up there.
+    let node = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("node.exe")).find(|f| f.is_file()));
+    // Without Node the settings file stays empty, so `--settings` still has a valid file to read.
+    let json = match node {
+        Some(node) => serde_json::json!({ "statusLine": { "type": "command", "command": format!("\"{}\" \"{}\"", node.display(), script.display()) } }),
+        None => serde_json::json!({}),
+    };
+    std::fs::write(&settings, json.to_string())?;
     Ok(settings.display().to_string())
 }
 

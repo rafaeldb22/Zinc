@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.7.2 · 2026-12-03
+
+### Seguridad
+- Organizador de fondo: ya no envía a una IA externa el título ni el extracto de notas excluidas o de solo procesamiento local al ofrecerlas como padre.
+- Barra de estado de Claude en Zinc: usa la ruta completa de Node y ejecuta tu barra de estado desde tu carpeta personal, así un repositorio clonado no puede colar un programa con el mismo nombre.
+
 ## 0.7.1 · 2026-12-03
 
 ### Añadido

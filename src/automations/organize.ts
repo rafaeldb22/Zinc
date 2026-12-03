@@ -6,7 +6,7 @@ import { getDoc, updateDoc } from "../core/services/documents";
 import { loadAiConfig, parseJsonReply, runAI } from "../ai/client";
 import { needsLocal } from "../ai/rag";
 
-export interface Parent { title: string; level: string; about: string }
+export interface Parent { title: string; level: string; about: string; privacy?: string }
 
 /** `↑ [[Parent]]` goes under the note's `# Title` line if it starts with one, else at the top. */
 export function withParentLine(body: string, parent: string): string {
@@ -47,24 +47,28 @@ export async function graphOrganize(ctx: AutomationContext): Promise<AutomationO
   const notes = await db.query<{ id: string; title: string; content: string; level: string | null; privacy: string }>(
     "SELECT id, title, content, json_extract(properties, '$.nivel') AS level, privacy FROM documents WHERE kind = 'note' AND archived = 0");
   const parents: Parent[] = [
-    ...notes.filter((n) => n.level === "principal" || n.level === "subtema").map((n) => ({ title: n.title, level: n.level!, about: n.content.replace(/\s+/g, " ").slice(0, 120) })),
+    ...notes.filter((n) => (n.level === "principal" || n.level === "subtema") && n.privacy !== "excluded")
+      .map((n) => ({ title: n.title, level: n.level!, about: n.content.replace(/\s+/g, " ").slice(0, 120), privacy: n.privacy })),
     ...(await db.query<{ name: string; description: string | null }>("SELECT name, description FROM projects WHERE status <> 'archived'"))
       .filter((p) => !notes.some((n) => n.title === p.name)).map((p) => ({ title: p.name, level: "principal", about: (p.description ?? "").replace(/\s+/g, " ").slice(0, 120) })),
   ];
   const pending = notes.filter((n) => !n.level && n.privacy !== "excluded" && n.content.trim()).slice(0, 8);
   if (!parents.length || !pending.length) return { markdown: "## Organizador de fondo\n\nTodas las notas tienen ya su sitio en el grafo." };
   const config = await loadAiConfig(db);
-  const list = parents.map((p) => `- ${p.title} (${p.level}): ${p.about}`).join("\n");
   const placed: string[] = [], failed: string[] = [];
   for (const n of pending) {
     try {
+      // Parents that may only be processed locally are offered only when this call is local anyway.
+      const local = needsLocal(n.privacy as never, config);
+      const allowed = parents.filter((x) => x.title !== n.title && (local || !x.privacy || !needsLocal(x.privacy as never, config)));
+      const list = allowed.map((p) => `- ${p.title} (${p.level}): ${p.about}`).join("\n");
       const r = await runAI(db, ctx.platform, {
         task: "classify", json: true, maxTokens: 200, automationId: ctx.automationId, maxCostUsd: ctx.aiBudgetLeft,
-        requiresLocal: needsLocal(n.privacy as never, config),
+        requiresLocal: local,
         system: "Respondes únicamente con JSON válido.",
         messages: [{ role: "user", content: `${PROMPT}\n\n<padres>\n${list}\n</padres>\n\n<nota titulo="${n.title.replace(/"/g, "'")}">\n${n.content.slice(0, 4000)}\n</nota>` }],
       });
-      const p = validPlacement(parseJsonReply(r.text), parents.filter((x) => x.title !== n.title));
+      const p = validPlacement(parseJsonReply(r.text), allowed);
       if (!p) { failed.push(n.title); continue; }
       const doc = (await getDoc(db, n.id))!;
       const props = JSON.parse(doc.properties || "{}") as Record<string, unknown>;
