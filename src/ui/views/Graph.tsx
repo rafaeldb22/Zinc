@@ -15,7 +15,7 @@ const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
 const MIN_RATIO = 0.03, MAX_RATIO = 6;
 import { useData, useDebounced } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
-import { Button, cx, Empty, IconButton, Input, Select, Toggle } from "../kit";
+import { Button, cx, Empty, IconButton, Input, Select, Toggle, VaultImage } from "../kit";
 import { token } from "../theme";
 import { REF_KIND_LABEL } from "../refs";
 
@@ -164,7 +164,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
     s.on("leaveNode", () => { hovered.current = null; setHover(null); s.refresh({ skipIndexation: true }); });
     s.on("clickNode", ({ node }) => { selectedRef.current = node; setSelected(node); s.refresh({ skipIndexation: true }); });
     s.on("clickStage", () => { selectedRef.current = null; setSelected(null); s.refresh({ skipIndexation: true }); });
-    s.on("doubleClickNode", ({ node, preventSigmaDefault }) => { preventSigmaDefault(); if (!node.startsWith("tag:") && !node.startsWith("missing:")) openRef(node); });
+    s.on("doubleClickNode", ({ node, preventSigmaDefault }) => { preventSigmaDefault(); if (!/^(tag|missing|image):/.test(node)) openRef(node); });
     s.on("nodeDragStart", ({ node }) => { g.setNodeAttribute(node, "fixed", true); });
     s.on("nodeDragEnd", ({ node }) => {
       // Dragged nodes stay where the user put them (pinned), like Obsidian.
@@ -275,8 +275,9 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
             </div>
             <IconButton icon={X} label="Deseleccionar" className="h-6 w-6" onClick={() => { selectedRef.current = null; setSelected(null); sigma.current?.refresh(); }} />
           </div>
+          {sel.id.startsWith("image:") && <VaultImage name={sel.id.slice(6)} className="mt-2 max-h-40 mx-auto" />}
           <div className="flex flex-wrap gap-1 mt-2">
-            {!sel.id.startsWith("tag:") && !sel.id.startsWith("missing:") && <Button size="sm" icon={ExternalLink} onClick={() => openRef(sel.id)}>Abrir</Button>}
+            {!sel.id.startsWith("tag:") && !sel.id.startsWith("missing:") && !sel.id.startsWith("image:") && <Button size="sm" icon={ExternalLink} onClick={() => openRef(sel.id)}>Abrir</Button>}
             <Button size="sm" icon={Network} onClick={() => onCenter(sel.id)}>Grafo local</Button>
             <Button size="sm" icon={sel.a.pinned ? PinOff : Pin} onClick={() => togglePin(sel.id)}>{sel.a.pinned ? "Soltar" : "Fijar"}</Button>
             <Button size="sm" icon={Crosshair} onClick={() => focusNode(sel.id)}>Enfocar</Button>

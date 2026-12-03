@@ -28,12 +28,12 @@ export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
 export const TYPE_COLOR: Record<NodeType, string> = {
   note: "#a68bd8", doc: "#a68bd8", idea: "#d886a8", file: "#d4b65c", link: "#7fb4c9",
   task: "#8fbf8a", project: "#e09a5f", goal: "#e0c35f", event: "#6fa8dc",
-  tag: "#7cc4a4", concept: "#d886a8", person: "#c9a0dc", subject: "#e0a0a0", source: "#9aa0a6", missing: "#5d5d66",
+  tag: "#7cc4a4", concept: "#d886a8", person: "#c9a0dc", subject: "#e0a0a0", source: "#9aa0a6", missing: "#5d5d66", image: "#5fb8a8",
 };
 export const TYPE_LABEL: Record<NodeType, string> = {
   note: "Notas", doc: "Documentos", idea: "Ideas", file: "Archivos", link: "Enlaces", task: "Tareas", project: "Proyectos",
   goal: "Objetivos", event: "Eventos", tag: "Etiquetas", concept: "Conceptos", person: "Personas", subject: "Asignaturas",
-  source: "Fuentes", missing: "Sin crear",
+  source: "Fuentes", missing: "Sin crear", image: "Imágenes",
 };
 // Graph levels from the vault's `nivel:` header: higher levels are drawn bigger. Projects count as `principal`.
 export const LEVEL_SIZE: Record<string, number> = { central: 2.4, principal: 1.7, subtema: 1.2, detalle: 0.85 };

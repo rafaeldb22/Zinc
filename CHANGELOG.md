@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.6.0 · 2026-12-03
+
+### Añadido
+- **Imágenes en las notas**: pega una imagen con Ctrl+V en el editor o usa el botón «Insertar imagen». Se guarda en la carpeta `Adjuntos/` de la bóveda (se sincroniza y la IA de la terminal la ve) y la nota la incrusta como `![[foto.png]]`, igual que Obsidian. Se ve en la vista previa (Ctrl+E).
+- **Imágenes en el grafo**: cada imagen incrustada aparece como un nodo «Imagen» enlazado a sus notas; al seleccionarla se ve en miniatura.
+
+### Seguridad
+- No se pueden añadir imágenes a notas confidenciales, solo locales o excluidas, porque la bóveda la lee la IA y se sincroniza.
+- Solo se aceptan imágenes (png, jpg, gif, webp, bmp, svg) de hasta 25 MB, y siempre dentro de `Adjuntos/`, sin sobrescribir ninguna existente.
+
 ## 0.5.0 · 2026-12-03
 
 ### Añadido

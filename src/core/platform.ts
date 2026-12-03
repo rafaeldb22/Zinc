@@ -45,6 +45,10 @@ export interface Platform {
   vaultRead(rel: string): Promise<string>;
   vaultWrite(rel: string, content: string): Promise<void>;
   vaultDelete(rel: string): Promise<void>;
+  /** Images in the vault's `Adjuntos/` folder, addressed by bare file name; import/write return the final name. */
+  assetImport(src: string): Promise<string>;
+  assetWrite(name: string, base64: string): Promise<string>;
+  assetRead(name: string): Promise<string>;
 }
 
 export const tauriPlatform: Platform = {
@@ -85,4 +89,7 @@ export const tauriPlatform: Platform = {
   vaultRead: (rel) => invoke("vault_read", { rel }),
   vaultWrite: (rel, content) => invoke("vault_write", { rel, content }),
   vaultDelete: (rel) => invoke("vault_delete", { rel }),
+  assetImport: (src) => invoke("vault_asset_import", { src }),
+  assetWrite: (name, base64) => invoke("vault_asset_write", { name, base64 }),
+  assetRead: (name) => invoke("vault_asset_read", { name }),
 };

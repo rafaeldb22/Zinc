@@ -1,6 +1,6 @@
 import type { Db } from "../db/types";
 
-export type NodeType = "doc" | "note" | "file" | "idea" | "link" | "task" | "project" | "goal" | "event" | "tag" | "concept" | "person" | "subject" | "source" | "missing";
+export type NodeType = "doc" | "note" | "file" | "idea" | "link" | "task" | "project" | "goal" | "event" | "tag" | "concept" | "person" | "subject" | "source" | "missing" | "image";
 
 export interface GraphNode {
   id: string; label: string; type: NodeType; folder: string; projectId: string | null;
@@ -75,6 +75,8 @@ export async function loadGraph(db: Db, q: GraphQuery = {}): Promise<GraphData> 
   const ids = new Set(nodes.map((n) => n.id));
   for (const e of edges) {
     if (q.missing && e.target.startsWith("missing:") && !ids.has(e.target)) { add(e.target, e.target.slice(8), "missing"); ids.add(e.target); }
+    // Images embedded with ![[foto.png]] are files in the vault, so they always show.
+    if (e.target.startsWith("image:") && !ids.has(e.target)) { add(e.target, e.target.slice(6), "image"); ids.add(e.target); }
   }
   return { nodes, edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
 }

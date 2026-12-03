@@ -30,6 +30,9 @@ export function extractWikiLinks(md: string): string[] {
   return [...out].filter(Boolean);
 }
 
+/** `![[foto.png]]` embeds point at images in the vault's `Adjuntos/`, not at notes. */
+export const isImageName = (t: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(t);
+
 /** Paragraph-aware chunking with overlap, for FTS-over-chunks and embeddings. */
 export function chunkText(text: string, size = 1200, overlap = 150): string[] {
   const clean = text.replace(/\r\n/g, "\n").trim();
@@ -166,6 +169,7 @@ export async function afterContentChange(db: Db, id: string) {
   if (d.kind === "note" || d.kind === "idea") {
     const targets: string[] = [];
     for (const t of extractWikiLinks(d.content)) {
+      if (isImageName(t)) { targets.push(ref("image", t)); continue; }
       const hit = await findDocByTitle(db, t);
       targets.push(hit ? ref("doc", hit.id) : ref("missing", t));
     }

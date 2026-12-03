@@ -10,12 +10,12 @@ const SQL: Record<string, string> = {
   tag: "SELECT '#' || name AS l FROM tags WHERE id = ?",
   entity: "SELECT name AS l FROM entities WHERE id = ?",
 };
-export const REF_KIND_LABEL: Record<string, string> = { doc: "Documento", task: "Tarea", project: "Proyecto", goal: "Objetivo", event: "Evento", tag: "Etiqueta", entity: "Concepto", journal: "Diario", missing: "Sin crear" };
+export const REF_KIND_LABEL: Record<string, string> = { doc: "Documento", task: "Tarea", project: "Proyecto", goal: "Objetivo", event: "Evento", tag: "Etiqueta", entity: "Concepto", journal: "Diario", missing: "Sin crear", image: "Imagen" };
 
 /** Human label for a "type:id" reference. */
 export async function refLabel(db: Db, r: string): Promise<string> {
   const { type, id } = parseRef(r);
-  if (type === "missing") return id;
+  if (type === "missing" || type === "image") return id;
   if (type === "journal") return `Diario ${id}`;
   const sql = SQL[type];
   if (!sql) return r;

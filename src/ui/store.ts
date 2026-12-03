@@ -95,7 +95,7 @@ export function openRef(r: string) {
     case "project": return go({ view: "projects", id });
     case "goal": return go({ view: "goals", id });
     case "event": return go({ view: "calendar" });
-    case "entity": case "tag": case "missing": return go({ view: "graph", id: r });
+    case "entity": case "tag": case "missing": case "image": return go({ view: "graph", id: r });
     case "automation": return go({ view: "automations", id });
     case "integration": return go({ view: "integrations", id });
   }

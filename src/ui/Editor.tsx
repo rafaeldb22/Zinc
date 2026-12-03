@@ -1,5 +1,5 @@
 // Markdown editor (CodeMirror 6) with [[wiki link]] autocomplete, link/tag highlighting and Ctrl+click navigation.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import { EditorView, keymap, Decoration, MatchDecorator, ViewPlugin, type DecorationSet, type ViewUpdate, placeholder as cmPlaceholder } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -36,13 +36,23 @@ export interface EditorProps {
   titles: () => Promise<string[]>;
   onOpenLink: (title: string) => void;
   placeholder?: string;
+  /** Saves a pasted image and returns the attachment name to embed, or null to skip. */
+  onImage?: (file: File) => Promise<string | null>;
+  /** Filled with a function that inserts text at the cursor (for toolbar buttons). */
+  insertRef?: MutableRefObject<((text: string) => void) | null>;
 }
 
-export function Editor({ value, onChange, titles, onOpenLink, placeholder }: EditorProps) {
+const insertAt = (v: EditorView, text: string) => {
+  const { from, to } = v.state.selection.main;
+  v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+  v.focus();
+};
+
+export function Editor({ value, onChange, titles, onOpenLink, placeholder, onImage, insertRef }: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const cb = useRef({ onChange, titles, onOpenLink });
-  cb.current = { onChange, titles, onOpenLink };
+  const cb = useRef({ onChange, titles, onOpenLink, onImage });
+  cb.current = { onChange, titles, onOpenLink, onImage };
 
   useEffect(() => {
     const wikiComplete = async (ctx: CompletionContext) => {
@@ -73,6 +83,13 @@ export function Editor({ value, onChange, titles, onOpenLink, placeholder }: Edi
           EditorView.contentAttributes.of({ "aria-label": "Contenido de la nota", spellcheck: "true", lang: "es" }),
           EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange(u.state.doc.toString()); }),
           EditorView.domEventHandlers({
+            paste(e, v) {
+              const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+              if (!file || !cb.current.onImage) return false;
+              e.preventDefault();
+              void cb.current.onImage(file).then((name) => { if (name) insertAt(v, `![[${name}]]`); });
+              return true;
+            },
             mousedown(e, v) {
               if (!(e.ctrlKey || e.metaKey)) return false;
               const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -89,7 +106,8 @@ export function Editor({ value, onChange, titles, onOpenLink, placeholder }: Edi
       }),
     });
     view.current = v;
-    return () => { v.destroy(); view.current = null; };
+    if (insertRef) insertRef.current = (text) => insertAt(v, text);
+    return () => { v.destroy(); view.current = null; if (insertRef) insertRef.current = null; };
     // The editor is created once per mount; external value changes are synced below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

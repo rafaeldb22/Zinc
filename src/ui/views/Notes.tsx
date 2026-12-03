@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, Pencil, Star, Trash2, Archive, X, Plus, Sparkles, Check, History, Link2, Tag as TagIcon, NotebookPen, ExternalLink, FolderOpen, RotateCcw } from "lucide-react";
+import { Eye, Pencil, Star, Trash2, Archive, X, Plus, Sparkles, Check, History, Link2, Tag as TagIcon, NotebookPen, ExternalLink, FolderOpen, RotateCcw, ImagePlus } from "lucide-react";
 import { app } from "../../app";
 import { createDoc, getDoc, updateDoc, deleteDoc, backlinks, versions, findDocByTitle, detectMentions, type Doc, type Privacy } from "../../core/services/documents";
 import { tagsOf, addTag, removeTag } from "../../core/services/tags";
@@ -103,6 +103,7 @@ function NoteEditor({ id }: { id: string }) {
   const [saved, setSaved] = useState<"saved" | "dirty" | "saving">("saved");
   const pending = useRef<{ title?: string; content?: string }>({});
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const insert = useRef<((text: string) => void) | null>(null);
 
   useEffect(() => {
     getDoc(app.db, id).then((d) => {
@@ -142,6 +143,24 @@ function NoteEditor({ id }: { id: string }) {
   if (doc === null) return <Empty title="Este documento ya no existe" action={<Button onClick={() => closeTab(id)}>Cerrar pestaña</Button>} />;
 
   const editable = doc.kind === "note" || doc.kind === "idea";
+  // Attachments go to the vault, which the terminal AI reads and Syncthing shares: not for restricted notes.
+  const noImages = ["confidential", "local_only", "excluded"].includes(doc.privacy);
+  const NO_IMAGES = "No disponible: las imágenes se guardan en la bóveda, que lee la IA y se sincroniza, y esta nota es confidencial, solo local o excluida.";
+  const pasteImage = async (file: File) => {
+    if (noImages) { toast(NO_IMAGES, "error"); return null; }
+    try {
+      const b64 = await new Promise<string>((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
+      const ext = file.type.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") ?? "png";
+      const named = file.name && file.name !== "image.png" ? file.name : `Captura ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-")}.${ext}`;
+      return await app.platform.assetWrite(named, b64);
+    } catch (e) { reportError(e); return null; }
+  };
+  const pickImage = async () => {
+    try {
+      const [path] = await app.platform.pickFiles(false, ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"]);
+      if (path) insert.current?.(`![[${await app.platform.assetImport(path)}]]`);
+    } catch (e) { reportError(e); }
+  };
   const patch = async (p: Parameters<typeof updateDoc>[2]) => { try { setDoc(await updateDoc(app.db, id, p)); } catch (e) { reportError(e); } };
   const remove = async () => {
     if (!(await confirmDialog(`¿Eliminar «${doc.title}» de Zinc?`, { confirmText: "Eliminar", detail: doc.source_ref ? "El archivo original fuera de Zinc no se modifica." : "Se eliminarán también sus enlaces y etiquetas. Esta acción no se puede deshacer." }))) return;
@@ -161,6 +180,7 @@ function NoteEditor({ id }: { id: string }) {
         <span className="text-[11px] text-faint mr-2" aria-live="polite">{saved === "saved" ? "Guardado" : saved === "saving" ? "Guardando…" : "Sin guardar"}</span>
         {doc.status === "error" && <Badge tone="danger" title={doc.status_detail ?? ""}>Error de procesamiento</Badge>}
         {doc.privacy !== "private" && <Badge tone={doc.privacy === "excluded" || doc.privacy === "local_only" ? "warn" : "neutral"}>{PRIVACY_LABEL[doc.privacy]}</Badge>}
+        {editable && mode === "edit" && <IconButton icon={ImagePlus} label={noImages ? NO_IMAGES : "Insertar imagen (también puedes pegarla con Ctrl+V)"} disabled={noImages} onClick={() => void pickImage()} />}
         {editable && <IconButton icon={mode === "edit" ? Eye : Pencil} label={mode === "edit" ? "Vista previa (Ctrl+E)" : "Editar (Ctrl+E)"} onClick={() => setMode(mode === "edit" ? "preview" : "edit")} />}
         <IconButton icon={Star} label={doc.favorite ? "Quitar de favoritos" : "Marcar como favorito"} active={!!doc.favorite} onClick={() => void patch({ favorite: !doc.favorite })} />
         <IconButton icon={Archive} label={doc.archived ? "Desarchivar" : "Archivar"} active={!!doc.archived} onClick={() => void patch({ archived: !doc.archived })} />
@@ -170,7 +190,8 @@ function NoteEditor({ id }: { id: string }) {
         {doc.kind === "file" && <FileBanner doc={doc} />}
         {editable && mode === "edit"
           ? <Editor value={content} onChange={(v) => { setContent(v); schedule({ content: v }); }} titles={allTitles} onOpenLink={(t) => { void flush().then(() => openOrCreateByTitle(t)).catch(reportError); }}
-            placeholder="Escribe en Markdown. [[ para enlazar otra nota, # para etiquetar. Ctrl+clic abre un enlace." />
+            onImage={pasteImage} insertRef={insert}
+            placeholder="Escribe en Markdown. [[ para enlazar otra nota, # para etiquetar, Ctrl+V para pegar una imagen. Ctrl+clic abre un enlace." />
           : <div className="max-w-[820px] mx-auto px-6 py-4">
               {content.trim() ? <Markdown text={content} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} /> : <p className="text-muted text-xs">Sin contenido de texto.</p>}
             </div>}

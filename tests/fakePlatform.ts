@@ -14,6 +14,7 @@ export function fakePlatform(files: Record<string, string> = {}): Platform & { s
     vaultRead: async (rel) => { const c = vault.get(rel); if (c === undefined) throw new Error("no existe"); return c; },
     vaultWrite: async (rel, c) => { vault.set(rel, c); },
     vaultDelete: async (rel) => { vault.delete(rel); },
+    assetImport: no, assetWrite: async (name) => name, assetRead: no,
     pickFiles: async () => [], pickFolder: async () => null, pickSave: async () => null, revokeFolder: async () => {},
     setResident: async () => {}, backupList: async () => [], backupDelete: no,
     async importFile(src) {

@@ -23,6 +23,15 @@ describe("relations & graph", () => {
     expect(await suggestRelation(db, { src: "doc:a", dst: "doc:b", kind: "semantic", confidence: 0.3, justification: "", evidenceHash: "x" })).toBe("skipped");
   });
 
+  it("shows ![[image]] embeds as image nodes, never as missing notes", async () => {
+    const db = await freshDb();
+    await createDoc(db, { title: "Viaje", content: "![[playa.png]] y ![[Otra nota]]" });
+    const g = await loadGraph(db);
+    expect(g.nodes.map((n) => `${n.type}:${n.label}`).sort()).toEqual(["image:playa.png", "note:Viaje"]);
+    expect(g.edges.map((e) => e.target)).toEqual(["image:playa.png"]);
+    expect((await loadGraph(db, { missing: true })).nodes.map((n) => n.label)).toContain("Otra nota");
+  });
+
   it("builds the graph from SQLite with ghosts and neighbourhoods", async () => {
     const db = await freshDb();
     const a = await createDoc(db, { title: "A", content: "[[B]] [[Fantasma]]" });

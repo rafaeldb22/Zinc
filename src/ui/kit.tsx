@@ -8,6 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { X, type LucideIcon } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { useUi } from "./store";
+import { app } from "../app";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -193,7 +194,26 @@ export function Split({ id, left, right, initial = 280, min = 180, max = 640, si
 }
 
 // ---------- Markdown ----------
-const wikiToLinks = (md: string) => md.replace(/\[\[([^\]\n|#]+)(?:#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g, (_m, t: string, alias?: string) =>
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+const assetCache = new Map<string, Promise<string>>();
+const MIME: Record<string, string> = { jpg: "jpeg", svg: "svg+xml" };
+
+/** An image from the vault's `Adjuntos/` folder, shown inline (base64 data URL; SVG in <img> never runs scripts). */
+export function VaultImage({ name, className }: { name: string; className?: string }) {
+  const [src, setSrc] = useState<string | null | undefined>();
+  useEffect(() => {
+    let live = true;
+    const ext = name.split(".").pop()!.toLowerCase();
+    if (!assetCache.has(name)) assetCache.set(name, app.platform.assetRead(name).then((b) => `data:image/${MIME[ext] ?? ext};base64,${b}`));
+    assetCache.get(name)!.then((s) => live && setSrc(s), () => { assetCache.delete(name); if (live) setSrc(null); });
+    return () => { live = false; };
+  }, [name]);
+  if (src === null) return <span className="text-muted">[no se encuentra la imagen «{name}» en Adjuntos]</span>;
+  return src ? <img src={src} alt={name} className={cx("max-w-full rounded-z", className)} /> : <span className="text-faint">Cargando imagen…</span>;
+}
+
+const wikiToLinks = (md: string) => md.replace(/!\[\[([^\]\n|#]+)(?:\|[^\]\n]*)?\]\]/g, (m, t: string) =>
+  IMAGE_RE.test(t.trim()) ? `![${t.trim().replace(/[[\]]/g, "")}](zinc:img/${encodeURIComponent(t.trim()).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)})` : m.slice(1)).replace(/\[\[([^\]\n|#]+)(?:#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g, (_m, t: string, alias?: string) =>
   `[${(alias ?? t).replace(/[[\]]/g, "")}](zinc:wiki/${encodeURIComponent(t.trim())})`);
 
 /**
@@ -206,7 +226,7 @@ export function Markdown({ text, onWikiLink, className }: { text: string; onWiki
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
-        urlTransform={(url) => (url.startsWith("zinc:wiki/") ? url : defaultUrlTransform(url))}
+        urlTransform={(url) => (url.startsWith("zinc:wiki/") || url.startsWith("zinc:img/") ? url : defaultUrlTransform(url))}
         components={{
           a: ({ href, children }) => (
             <a href={href} onClick={(e) => {
@@ -216,7 +236,7 @@ export function Markdown({ text, onWikiLink, className }: { text: string; onWiki
               else if (/^(https?:|mailto:)/.test(href)) void openUrl(href).catch(() => useUi.getState().toast("No se pudo abrir el enlace", "error"));
             }}>{children}</a>
           ),
-          img: ({ alt }) => <span className="text-muted">[imagen: {alt}]</span>,
+          img: ({ src, alt }) => typeof src === "string" && src.startsWith("zinc:img/") ? <VaultImage name={decodeURIComponent(src.slice(9))} /> : <span className="text-muted">[imagen: {alt}]</span>,
         }}
       >{wikiToLinks(text)}</ReactMarkdown>
     </div>

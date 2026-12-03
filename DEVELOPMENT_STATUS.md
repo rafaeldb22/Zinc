@@ -1,5 +1,22 @@
 # Estado del desarrollo
 
+## 0.6.0 (2026-12-03)
+
+- Imágenes en notas (`Adjuntos/` de la bóveda, `![[foto.png]]`, pegar con Ctrl+V o botón) y como nodos «Imagen» en el grafo.
+- Verificado: `npm run typecheck` sin errores, 82/82 pruebas Vitest, `cargo test` 10/10 (nueva prueba de rutas de adjuntos), `vite build` y `npx tauri build` (instalador NSIS firmado) correctos.
+- Sin probar a mano en la app: pegar/insertar imágenes, vista previa y miniatura en el grafo.
+
+## 0.5.0 (2026-12-03)
+
+- Grafo por niveles (`nivel:`), nombres cortos (`corto:`), etiquetas que se ocultan si se pisan, temas de terminal, botones de icono, Codex con `--no-daemon`, Zinc maximizado al abrir.
+- Verificado (según el registro del plan en la bóveda): typecheck limpio, 81/81 pruebas Vitest, `vite build` correcto.
+- Sin probar a mano: temas de terminal y Codex arreglado en la app instalada.
+
+## 0.4.0 (2026-12-02)
+
+- Conversaciones de Claude Code/Codex entre equipos, selector de modelo, grafo con formas, zoom con touchpad, aviso de actualizaciones.
+- Verificado: typecheck y 77/77 pruebas Vitest.
+
 ## 0.3.0 (2026-12-02)
 
 - Verificado: typecheck, 74 pruebas Vitest, 9 pruebas Rust. Probado a mano con una copia de prueba: lista de repos (privados incluidos), detección de copias locales, código, diff en «Cambios», commits, y «Trabajar con IA» abriendo Claude Code en el repo con `--add-dir` a la bóveda.
