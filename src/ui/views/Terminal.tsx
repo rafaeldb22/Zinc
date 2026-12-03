@@ -6,12 +6,13 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { Check, ChevronDown, Cpu, FolderOpen, History, Palette, Play, Plus, RotateCcw, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Cpu, FolderOpen, History, Palette, Play, Plus, RotateCcw, Sparkles, Users, X } from "lucide-react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
-import { Button, cx, IconButton, Input, Segmented } from "../kit";
+import { Button, cx, IconButton, Input, Segmented, TextArea, Toggle } from "../kit";
+import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
 
 type Tool = "claude" | "codex";
@@ -91,14 +92,91 @@ const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
  * The command typed into the shell. Model names are user input: only allow CLI-safe characters.
  * `addDir` (the vault, when working in a repo) gives Claude access to it and, with the env set by pty.rs, its CLAUDE.md.
  */
-export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false): string {
+export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false, prompt?: string): string {
   const m = model.trim();
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
   if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
   // Resume opens each CLI's own picker of past conversations (synced ones included).
   // --no-daemon: the npm build of Codex has no "complete local package" for the shared background server and fails to start.
-  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${m ? ` -m ${m}` : ""}`;
-  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}`;
+  const first = prompt ? ` ${psQuote(prompt)}` : ""; // the opening message of an AI team member
+  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${m ? ` -m ${m}` : ""}${first}`;
+  // The env var (set by pty.rs) points to Zinc's settings: a status line that records the plan limits for Home.
+  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""} --settings $env:ZINC_CLAUDE_SETTINGS${first}`;
+}
+
+/** One PowerShell argument, literal: single quotes (PowerShell also treats curly ones as quotes) are doubled, line breaks flattened. */
+export const psQuote = (t: string) => `'${t.replace(/[\u0000-\u001f]+/g, " ").replace(/['\u2018\u2019\u201a\u201b]/g, "''")}'`;
+
+// ---------- AI team: several CLIs in their own tabs, each with a role, coordinating through one vault note ----------
+type RoleId = "coordinador" | "programador" | "revisor" | "organizador";
+export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool; brief: string }[] = [
+  { id: "coordinador", name: "Coordinador", desc: "Divide el objetivo en tareas y las reparte", tool: "claude",
+    brief: "Eres el COORDINADOR. Divide el objetivo en tareas pequeñas en Tareas/ (formato de CLAUDE.md) con `asignada:` Programador, Revisor u Organizador, y apúntalas en el tablero. Vuelve a mirarlo a menudo, reparte lo nuevo y avisa al usuario cuando todo esté hecho. No programes tú." },
+  { id: "programador", name: "Programador", desc: "Hace las tareas que le asignan", tool: "claude",
+    brief: "Eres el PROGRAMADOR. Coge las tareas con `asignada: Programador`, ponlas `estado: en curso`, hazlas, ponlas `en espera` para que las revise el Revisor y anota en el tablero qué hiciste y qué archivos tocaste." },
+  { id: "revisor", name: "Revisor", desc: "Revisa y prueba lo que hacen los demás", tool: "codex",
+    brief: "Eres el REVISOR. Revisa las tareas en `en espera` del Programador: lee el cambio y pruébalo (tests, compilación). Si está bien, márcala `hecha`; si no, devuélvela a `pendiente` con lo que falla escrito en la tarea y en el tablero." },
+  { id: "organizador", name: "Organizador", desc: "Guarda el conocimiento y ordena la bóveda", tool: "claude",
+    brief: "Eres el ORGANIZADOR. Guarda en notas las decisiones del equipo, ponles nivel, ↑ [[Padre]] y ## Mapa según CLAUDE.md, enlaza ideas y apunta en el Registro del plan de trabajo del proyecto lo que el equipo termine." },
+];
+
+export function teamPrompt(role: RoleId, goal: string, members: string[]): string {
+  const r = ROLES.find((x) => x.id === role)!;
+  return [
+    `Trabajas en un equipo de IAs, cada una en su pestaña de la terminal de Zinc: ${members.join(", ")}.`,
+    `Objetivo del equipo: ${goal.trim() || (role === "coordinador" ? "pregúntaselo al usuario" : "lo que el Coordinador reparta")}.`,
+    r.brief,
+    "Os coordináis por la nota «Tablero del equipo» de Notas/ (créala si no existe, como subtema del proyecto del objetivo): léela antes de empezar algo, apúntate en lo que coges y no toques lo que otro tiene en curso.",
+    role === "coordinador" ? "" : "Si aún no hay nada para ti, espera un minuto (Start-Sleep 60) y vuelve a mirar el tablero, hasta 10 veces.",
+  ].filter(Boolean).join(" ");
+}
+
+interface Start { tool: Tool; model: string; prompt: string; label: string }
+
+/** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
+function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(open, box, useCallback(() => setOpen(false), []));
+  const [goal, setGoal] = useState("");
+  const [cfg, setCfg] = useState<Record<RoleId, { on: boolean; tool: Tool }>>(() => {
+    const base = Object.fromEntries(ROLES.map((r) => [r.id, { on: r.id !== "organizador", tool: r.tool }])) as Record<RoleId, { on: boolean; tool: Tool }>;
+    try { return { ...base, ...JSON.parse(pref("zinc.team", "{}")) }; } catch { return base; }
+  });
+  const save = (c: typeof cfg) => { setCfg(c); setPref("zinc.team", JSON.stringify(c)); };
+  const organiser = useData(async () => (await listAutomations(app.db)).find((a) => a.kind === "graph_organize") ?? null, ["automations"]);
+  const chosen = ROLES.filter((r) => cfg[r.id].on);
+  const launch = () => {
+    const names = chosen.map((r) => `${r.name} (${TOOL_LABEL[cfg[r.id].tool]})`);
+    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names), label: r.name })));
+    setOpen(false);
+  };
+  const org = organiser.data;
+  return (
+    <div ref={box} className="relative">
+      <Button size="sm" variant={open ? "primary" : "ghost"} icon={Users} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="h-6">Equipo de IA</Button>
+      {open && (
+        <div role="dialog" aria-label="Equipo de IA" className="z-pop absolute left-0 top-8 z-30 w-[360px] origin-top-left rounded-z border border-line bg-surface p-3 shadow-xl flex flex-col gap-2.5">
+          <TextArea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="¿En qué tiene que trabajar el equipo? (opcional: si lo dejas vacío, el Coordinador te lo pregunta)" aria-label="Objetivo del equipo" className="text-xs" />
+          <div className="flex flex-col gap-1">
+            {ROLES.map((r, i) => (
+              <div key={r.id} style={{ animationDelay: `${i * 30}ms` }} className={cx("z-fade flex items-center gap-2 rounded-[4px] px-1.5 py-1 transition-colors", cfg[r.id].on ? "bg-accent/10" : "opacity-70")}>
+                <input type="checkbox" className="accent-[var(--z-accent)]" checked={cfg[r.id].on} aria-label={r.name} onChange={(e) => save({ ...cfg, [r.id]: { ...cfg[r.id], on: e.target.checked } })} />
+                <span className="flex-1 min-w-0"><span className="block text-xs font-medium text-fg">{r.name}</span><span className="block text-[11px] text-faint truncate">{r.desc}</span></span>
+                <Segmented value={cfg[r.id].tool} onChange={(t) => save({ ...cfg, [r.id]: { ...cfg[r.id], tool: t } })} options={[{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }]} />
+              </div>
+            ))}
+          </div>
+          <Button size="sm" variant="primary" icon={Play} disabled={!chosen.length} onClick={launch}>Lanzar equipo ({chosen.length} {chosen.length === 1 ? "pestaña" : "pestañas"})</Button>
+          <div className="border-t border-line pt-2 text-xs">
+            <Toggle checked={!!org?.enabled && !!org.allow_ai} disabled={!org}
+              onChange={(v) => { if (org) void updateAutomation(app.db, org.id, v ? { enabled: true, allowAi: true } : { enabled: false }).catch(reportError); }}
+              label={<span><span className="font-medium text-fg">Organizador de fondo</span><span className="block text-[11px] text-faint">Cada 30 min, con la IA gratuita (Ollama o Gemini), coloca en el grafo las notas que no tienen nivel. Informe en Automatizaciones.</span></span>} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // Terminal colour schemes. "zinc" follows the app theme (light/dark); the rest are fixed.
@@ -152,10 +230,14 @@ function theme(name: string): Record<string, string> {
 
 /** Several terminals side by side as tabs, each its own shell (Claude in one, Codex in another…). */
 export default function Terminal({ active }: { active: boolean }) {
-  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null }[]>([{ id: 1, tool: null }]);
+  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
   const [cur, setCur] = useState(1);
   const next = useRef(2);
   const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
+  const team = (members: Start[]) => {
+    const fresh = members.map((start) => ({ id: next.current++, tool: null, start }));
+    setTabs((t) => [...t, ...fresh]); setCur(fresh[0]!.id);
+  };
   const close = (id: number) => setTabs((t) => {
     const rest = t.filter((x) => x.id !== id);
     if (cur === id) setCur(rest[Math.max(0, t.findIndex((x) => x.id === id) - 1)]!.id);
@@ -167,20 +249,21 @@ export default function Terminal({ active }: { active: boolean }) {
         {tabs.map((t, i) => (
           <div key={t.id} className={cx("group flex items-center h-6 rounded-z text-xs transition-colors", cur === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface")}>
             <button type="button" role="tab" aria-selected={cur === t.id} onClick={() => setCur(t.id)} className="flex items-center gap-1.5 pl-2 pr-1 h-full">
-              {t.tool && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden />}Terminal {i + 1}{t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}
+              {t.tool && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden />}{t.start?.label ?? `Terminal ${i + 1}`}{t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}
             </button>
             {tabs.length > 1 && <button type="button" aria-label={`Cerrar terminal ${i + 1}`} title="Cerrar" onClick={() => close(t.id)} className="mr-1 grid h-4 w-4 place-items-center rounded opacity-50 hover:opacity-100 hover:bg-surface"><X size={11} aria-hidden /></button>}
           </div>
         ))}
         <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
+        <div className="ml-auto"><TeamButton onLaunch={team} /></div>
       </div>
-      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1}
+      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
     </div>
   );
 }
 
-function TerminalPane({ active, first, onRunning }: { active: boolean; first: boolean; onRunning: (t: Tool | null) => void }) {
+function TerminalPane({ active, first, start, onRunning }: { active: boolean; first: boolean; start?: Start; onRunning: (t: Tool | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -211,9 +294,9 @@ function TerminalPane({ active, first, onRunning }: { active: boolean; first: bo
     setRunning(null);
   };
 
-  const launch = async (which: Tool = tool, m: string = model, resume = false) => {
+  const launch = async (which: Tool = tool, m: string = model, resume = false, prompt?: string) => {
     try {
-      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume);
+      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt);
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
       setRunning(which);
@@ -244,7 +327,7 @@ function TerminalPane({ active, first, onRunning }: { active: boolean; first: bo
     const onTheme = () => { t.options.theme = theme(schemeRef.current); };
     window.addEventListener("zinc-theme", onTheme);
     f.fit();
-    void spawn().catch(reportError);
+    void spawn().then(() => start && launch(start.tool, start.model, false, start.prompt)).catch(reportError);
     return () => {
       ro.disconnect(); input.dispose(); resize.dispose(); window.removeEventListener("zinc-theme", onTheme);
       if (pty.current !== null) void invoke("pty_kill", { id: pty.current });

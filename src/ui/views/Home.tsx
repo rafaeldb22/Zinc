@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle } from "lucide-react";
 import { app } from "../../app";
 import { loadLayout, saveLayout, normalizeLayout, type WidgetSlot } from "../../core/services/dashboards";
@@ -27,7 +28,7 @@ const WIDGETS: WidgetDef[] = [
   { id: "inbox", title: "Bandeja de entrada", size: 1, render: () => <InboxW /> },
   { id: "suggestions", title: "Conexiones sugeridas", size: 1, render: () => <SuggestionsW /> },
   { id: "pending", title: "Te toca a ti", size: 1, render: () => <PendingW /> },
-  { id: "tokens", title: "Tokens de IA (30 días)", size: 1, render: () => <TokensW /> },
+  { id: "tokens", title: "Uso de IA", size: 1, render: () => <><LimitsW /><TokensW /></> },
 ];
 
 export default function Home() {
@@ -178,16 +179,55 @@ function PendingW() {
 
 const fmtTokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} k` : String(n);
 
+type Win = { used: number; resets: number } | null;
+type Limits = { claude: Record<string, { used_percentage?: number; resets_at?: number }> | null; codex: Record<string, { used_percent?: number; resets_at?: number } | null> | null };
+const win = (used?: number, resets?: number): Win => (typeof used === "number" ? { used, resets: resets ?? 0 } : null);
+
+/** How much of each subscription's 5-hour and weekly limits is used. Claude Code reports it to Zinc's status line
+ *  after each reply in the terminal and Codex writes it in its session logs (pty.rs); re-read every minute. */
+function LimitsW() {
+  const r = useData(() => invoke<Limits>("ai_limits"), []);
+  const { reload } = r;
+  useEffect(() => { const t = setInterval(reload, 60_000); window.addEventListener("focus", reload); return () => { clearInterval(t); window.removeEventListener("focus", reload); }; }, [reload]);
+  const c = r.data?.claude, x = r.data?.codex;
+  const rows: [string, Win, Win][] = [
+    ["Claude Code", win(c?.five_hour?.used_percentage, c?.five_hour?.resets_at), win(c?.seven_day?.used_percentage, c?.seven_day?.resets_at)],
+    ["Codex", win(x?.primary?.used_percent, x?.primary?.resets_at), win(x?.secondary?.used_percent, x?.secondary?.resets_at)],
+  ];
+  const now = Date.now() / 1000;
+  const bar = (label: string, w: Win) => {
+    const live = w && w.resets > now; // a window whose reset time passed is back to 0
+    const used = live ? Math.round(w.used) : 0;
+    return (
+      <div className="flex-1 min-w-0" title={live ? `Se reinicia ${new Date(w.resets * 1000).toLocaleString("es-ES", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : undefined}>
+        <div className="flex justify-between text-[11px] text-faint"><span>{label}</span><span className={cx(used >= 90 && "text-danger", used >= 70 && used < 90 && "text-warn")}>{w ? `${used}%` : "—"}</span></div>
+        <div className="mt-0.5 h-1.5 rounded-full bg-surface-2"><div className={cx("h-full rounded-full transition-all duration-500", used >= 90 ? "bg-danger" : used >= 70 ? "bg-warn" : "bg-accent")} style={{ width: `${used}%` }} /></div>
+      </div>
+    );
+  };
+  return (
+    <div className="mb-3 pb-3 border-b border-line">
+      {rows.map(([name, five, week]) => (
+        <div key={name} className="py-1 text-[13px]">
+          <div className="mb-1">{name}</div>
+          <div className="flex gap-3">{bar("5 horas", five)}{bar("Semana", week)}</div>
+        </div>
+      ))}
+      {!c && <p className="mt-1 text-[11px] text-faint">Claude Code aparece tras su primera respuesta en la Terminal IA de Zinc.</p>}
+    </div>
+  );
+}
+
 /** Tokens Zinc's own AI calls used per provider (from ai_usage). The terminal's Claude Code / Codex are not counted. */
 function TokensW() {
   const r = useData(() => app.db.query<{ provider: string; tin: number; tout: number }>(
     "SELECT provider, coalesce(sum(input_tokens),0) AS tin, coalesce(sum(output_tokens),0) AS tout FROM ai_usage WHERE created_at >= date('now','-30 days') GROUP BY provider ORDER BY tin + tout DESC"), ["ai"]);
-  if (!r.data?.length) return <None>Zinc aún no ha usado ninguna IA este mes.</None>;
+  if (!r.data?.length) return <None>Las IAs internas de Zinc no han gastado tokens este mes.</None>;
   const max = Math.max(...r.data.map((x) => x.tin + x.tout), 1);
   return <>{r.data.map((x) => (
     <div key={x.provider} className="py-1 text-[13px]">
       <div className="flex justify-between"><span>{PROVIDER_NAME[x.provider as ProviderId] ?? x.provider}</span><span className="text-[11px] text-faint">{fmtTokens(x.tin)} entrada · {fmtTokens(x.tout)} salida</span></div>
       <div className="mt-1 h-1.5 rounded-full bg-surface-2"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${((x.tin + x.tout) / max) * 100}%` }} /></div>
     </div>
-  ))}<p className="mt-2 text-[11px] text-faint">Solo las llamadas de Zinc. Lo que gastas con Claude Code o Codex en la terminal se ve allí con <code>/usage</code> o <code>/status</code>.</p></>;
+  ))}<p className="mt-2 text-[11px] text-faint">Tokens de las IAs internas de Zinc en los últimos 30 días.</p></>;
 }

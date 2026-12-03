@@ -55,6 +55,9 @@ pub fn pty_spawn(ptys: State<Ptys>, paths: State<Paths>, cols: u16, rows: u16, c
     cmd.env("TERM", "xterm-256color");
     // Claude Code started in a repo with `--add-dir <vault>` also reads the vault's CLAUDE.md.
     cmd.env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1");
+    // `claude --settings $env:ZINC_CLAUDE_SETTINGS` (see Terminal.tsx) adds Zinc's status line, which records the
+    // plan limits for Home. shortcut: needs Node on PATH; without it Claude just shows no status line in Zinc.
+    cmd.env("ZINC_CLAUDE_SETTINGS", claude_settings(&paths.data_dir.join("terminal")).map_err(|e| e.to_string())?);
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -129,4 +132,69 @@ pub fn codex_models(app: tauri::AppHandle) -> Vec<(String, String, String)> {
     list.sort_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     list.into_iter().map(|m| (s(&m["slug"]), s(&m["display_name"]), s(&m["description"]))).collect()
+}
+
+/// Writes Zinc's Claude Code status line script and a settings file that points to it; returns the settings path.
+fn claude_settings(dir: &std::path::Path) -> std::io::Result<String> {
+    std::fs::create_dir_all(dir)?;
+    let script = dir.join("zinc-statusline.js");
+    std::fs::write(&script, include_str!("statusline.js"))?;
+    let settings = dir.join("claude-settings.json");
+    let command = format!("node \"{}\"", script.display());
+    std::fs::write(&settings, serde_json::json!({ "statusLine": { "type": "command", "command": command } }).to_string())?;
+    Ok(settings.display().to_string())
+}
+
+/// Plan limits of the terminal's AIs, read from what they leave on disk (nothing is run): Claude Code's from
+/// Zinc's status line, Codex's from the newest `token_count` event in its session logs. Null when unknown.
+#[tauri::command]
+pub fn ai_limits(app: tauri::AppHandle, paths: State<Paths>) -> serde_json::Value {
+    use tauri::Manager;
+    let claude = std::fs::read_to_string(paths.data_dir.join("terminal").join("claude-limits.json")).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let codex = app.path().home_dir().ok().and_then(|h| codex_limits(&h.join(".codex").join("sessions")));
+    serde_json::json!({ "claude": claude, "codex": codex })
+}
+
+fn codex_limits(sessions: &std::path::Path) -> Option<serde_json::Value> {
+    fn walk(d: &std::path::Path, out: &mut Vec<(std::time::SystemTime, std::path::PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "jsonl") {
+                if let Ok(t) = e.metadata().and_then(|m| m.modified()) { out.push((t, p)) }
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(sessions, &mut files);
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, f) in files.into_iter().take(10) {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        for line in text.lines().rev().filter(|l| l.contains("\"used_percent\"")) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            let rl = &v["payload"]["rate_limits"];
+            if rl["primary"].is_object() {
+                let mut out = rl.clone();
+                out["timestamp"] = v["timestamp"].clone();
+                return Some(out);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod limits_tests {
+    #[test]
+    fn codex_limits_takes_the_newest_event_with_windows() {
+        let dir = std::env::temp_dir().join(format!("zinc-codex-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("2026/12/03")).unwrap();
+        let line = |p: &str| format!(r#"{{"timestamp":"t","payload":{{"type":"token_count","rate_limits":{{"primary":{p},"secondary":null,"x":"used_percent"}}}}}}"#);
+        std::fs::write(dir.join("2026/12/03/a.jsonl"), [line(r#"{"used_percent":40.0,"resets_at":1}"#), line(r#"{"used_percent":99.0,"resets_at":2}"#), line("null")].join("\n")).unwrap();
+        let v = super::codex_limits(&dir).unwrap();
+        assert_eq!(v["primary"]["used_percent"], 99.0);
+        assert!(super::codex_limits(&dir.join("none")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

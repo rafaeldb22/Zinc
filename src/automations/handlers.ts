@@ -14,6 +14,7 @@ import { generate } from "../ai/assistant";
 import { loadAiConfig } from "../ai/client";
 import { needsLocal } from "../ai/rag";
 import type { Privacy } from "../core/services/documents";
+import { graphOrganize } from "./organize";
 
 export interface AutomationContext {
   db: Db; platform: Platform; automationId: string; allowAi: boolean; aiBudgetLeft: number; config: Record<string, unknown>;
@@ -228,6 +229,6 @@ export async function integrationsSync(ctx: AutomationContext): Promise<Automati
 
 export const HANDLERS: Record<string, Handler> = {
   morning_summary: morningSummary, evening_summary: eveningSummary, weekly_review: weeklyReview, doc_organize: docOrganize,
-  task_detection: taskDetection, memory_maintenance: memoryMaintenance, backup: backupJob, integrations_sync: integrationsSync,
+  task_detection: taskDetection, memory_maintenance: memoryMaintenance, backup: backupJob, integrations_sync: integrationsSync, graph_organize: graphOrganize,
 };
 

@@ -53,6 +53,7 @@ export const DEFAULT_AUTOMATIONS: { kind: string; name: string; schedule: Schedu
   { kind: "memory_maintenance", name: "Mantenimiento de memoria", schedule: { type: "weekly", day: 1, time: "09:00" } },
   { kind: "backup", name: "Copia de seguridad", schedule: { type: "daily", time: "23:00" } },
   { kind: "integrations_sync", name: "Sincronizar integraciones", schedule: { type: "interval", minutes: 30 } },
+  { kind: "graph_organize", name: "Organizador de fondo", schedule: { type: "interval", minutes: 30 } },
 ];
 
 /** Creates the built-in automations (disabled; the user turns them on). Idempotent. */

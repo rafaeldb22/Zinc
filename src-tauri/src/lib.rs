@@ -96,6 +96,7 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::codex_models,
+            pty::ai_limits,
             sync::sync_api,
             github::gh_api,
             github::gh_reset,

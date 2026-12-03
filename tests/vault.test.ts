@@ -134,14 +134,24 @@ describe("activity calendar", () => {
 describe("terminal launch command", () => {
   it("builds CLI commands and rejects unsafe model names", async () => {
     const { launchCommand } = await import("../src/ui/views/Terminal");
-    expect(launchCommand("claude", "")).toBe("claude");
-    expect(launchCommand("claude", "opus")).toBe("claude --model opus");
+    expect(launchCommand("claude", "")).toBe("claude --settings $env:ZINC_CLAUDE_SETTINGS");
+    expect(launchCommand("claude", "opus")).toBe("claude --model opus --settings $env:ZINC_CLAUDE_SETTINGS");
     expect(launchCommand("codex", "o4-mini")).toBe("codex --no-daemon -m o4-mini");
     expect(() => launchCommand("claude", "opus; rm -rf /")).toThrow();
-    expect(launchCommand("claude", "", "C:\\Users\\a b\\vault")).toBe("claude --add-dir 'C:\\Users\\a b\\vault'");
+    expect(launchCommand("claude", "", "C:\\Users\\a b\\vault")).toBe("claude --add-dir 'C:\\Users\\a b\\vault' --settings $env:ZINC_CLAUDE_SETTINGS");
     expect(launchCommand("codex", "", "C:\\v")).toBe("codex --no-daemon");
     expect(() => launchCommand("claude", "", "C:\\it's")).toThrow();
-    expect(launchCommand("claude", "sonnet", undefined, true)).toBe("claude --resume --model sonnet");
+    expect(launchCommand("claude", "sonnet", undefined, true)).toBe("claude --resume --model sonnet --settings $env:ZINC_CLAUDE_SETTINGS");
     expect(launchCommand("codex", "", undefined, true)).toBe("codex resume --no-daemon");
+  });
+  it("passes an AI team member's opening message as one literal PowerShell argument", async () => {
+    const { launchCommand, psQuote, teamPrompt } = await import("../src/ui/views/Terminal");
+    expect(psQuote("it's ‘x’\n$env:A")).toBe("'it''s ''x'' $env:A'");
+    expect(launchCommand("codex", "", undefined, false, "hola")).toBe("codex --no-daemon 'hola'");
+    expect(launchCommand("claude", "", undefined, false, "hola")).toBe("claude --settings $env:ZINC_CLAUDE_SETTINGS 'hola'");
+    const p = teamPrompt("programador", "", ["Coordinador (Claude Code)", "Programador (Claude Code)"]);
+    expect(p).toContain("PROGRAMADOR");
+    expect(p).toContain("Tablero del equipo");
+    expect(p).not.toMatch(/[\r\n]/);
   });
 });

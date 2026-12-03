@@ -97,7 +97,7 @@ describe("automations", () => {
     await ensureDefaultAutomations(db);
     await ensureDefaultAutomations(db);
     const autos = await listAutomations(db);
-    expect(autos.length).toBe(8);
+    expect(autos.length).toBe(9);
     const morning = autos.find((a) => a.kind === "morning_summary")!;
     await updateAutomation(db, morning.id, { enabled: true });
     // due 1 hour ago → recovered once

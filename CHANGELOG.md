@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.7.1 · 2026-12-03
+
+### Añadido
+- **Equipo de IA** (Terminal IA → «Equipo de IA»): escribe un objetivo, elige roles (Coordinador, Programador, Revisor, Organizador) y si cada uno usa Claude Code o Codex. Cada miembro se abre en su pestaña con sus instrucciones y se coordinan por la nota «Tablero del equipo» de la bóveda.
+- **Organizador de fondo**: nueva automatización (cada 30 min, con IA gratuita por defecto) que coloca en el grafo las notas sin `nivel:`: elige su padre, escribe `nivel:`, la línea `↑ [[Padre]]` y la añade al `## Mapa` del padre. Solo añade, nunca borra. Se activa desde el panel del equipo o en Automatizaciones.
+- **Límites de las suscripciones en Inicio**: el widget «Uso de IA» muestra el % usado del límite de 5 horas y del semanal de Claude Code y Codex, sin escribir nada en la terminal. Claude lo envía a la barra de estado de Zinc tras cada respuesta (necesita Node); el de Codex se lee de sus registros.
+
 ## 0.7.0 · 2026-12-03
 
 ### Añadido
