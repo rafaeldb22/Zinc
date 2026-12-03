@@ -17,7 +17,7 @@ Adaptadores Gemini, Anthropic, OpenAI y Ollama; enrutador con 4 modos; presupues
 ## Fase 5 · Integraciones 🟡
 ✅ Oganesson (carpeta + manifiesto), carpetas locales, Obsidian, calendario ICS por URL, GitHub público por proyecto.
 ⛔ Google Calendar API, Gmail y Google Drive: necesitan un cliente OAuth propio (ver DEVELOPMENT_STATUS.md).
-⏳ GitHub privado con token.
+✅ GitHub privado con token (0.3.0).
 
 ## Fase 6 · Automatizaciones ✅
 Planificador local con recuperación, 8 automatizaciones (resúmenes matutino, nocturno y semanal, organización documental, detección de tareas, mantenimiento de memoria, copia de seguridad, sincronización), presupuesto por automatización, historial y residencia en bandeja.
@@ -26,7 +26,25 @@ Planificador local con recuperación, 8 automatizaciones (resúmenes matutino, n
 ✅ Pruebas unitarias e integración (Vitest + SQLite real; Rust).
 ⏳ Pruebas E2E con Playwright contra la app empaquetada (requiere tauri-driver/WebDriver para WebView2).
 ⏳ Revisión de accesibilidad completa con lector de pantalla.
-⏳ Firma de código del instalador (necesita un certificado).
+✅ Firma del instalador NSIS verificada en la 0.7.3.
+
+## Hitos publicados
+
+- **0.5.0** · Navegación entre Inicio y Notas, ventana maximizada, temas y controles de terminal, arranque de Codex y jerarquía del grafo.
+- **0.6.0** · Imágenes incrustadas en notas, con vista previa y nodos de imagen en el grafo.
+- **0.7.0** · Pestañas de terminal, selector de modelos de Codex, nuevas disposiciones del grafo y widgets «Te toca a ti» y «Tokens de IA».
+- **0.7.1** · Equipo de IA, Organizador de fondo y límites de suscripción en Inicio.
+- **0.7.2** · Protección de notas excluidas o locales en el Organizador y ejecución segura de la barra de estado de Claude.
+- **0.7.3** · Diálogo del Equipo de IA centrado y desplazable. La comprobación visual en la app instalada está pendiente.
+
+Consulta el [historial de cambios](CHANGELOG.md) para ver el detalle de cada versión.
+
+## Trabajo por definir
+
+- Rediseño de la interfaz y las animaciones.
+- Integración de funcionalidades de Oganesson.
+- Migración de los datos de IA desde Oganesson.
+- Inventario de skills instalados por tipo de tarea y sincronización de skills.
 
 ## Ideas posteriores
 OCR de imágenes y PDF escaneados (con modelo local), transcripción de audio local, i18n a otros idiomas, plantillas de notas, vista de lienzo.

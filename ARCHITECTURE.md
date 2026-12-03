@@ -17,6 +17,9 @@
 │ access.rs  lista blanca de rutas: solo las elegidas en diálogos nativos o soltadas         │
 │ ai.rs      proxy HTTP a proveedores: URL base fija, inyecta la clave, la oculta en errores │
 │ secrets.rs Administrador de credenciales de Windows (keyring)                             │
+│ vault.rs   bóveda Markdown, adjuntos y eventos del observador
+│ pty.rs     terminales PTY nativas
+│ sync.rs    gestión del proceso y API local de Syncthing
 │ lib.rs     bandeja del sistema, instancia única, cierre a bandeja, drag&drop               │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -39,6 +42,10 @@
 - **Asistente** (`ai/assistant.ts`): protocolo de herramientas en texto (bloques ```zinc-tool```). Las de lectura se ejecutan con filtros de privacidad; las de escritura se convierten en propuestas que el usuario confirma.
 - **Automatizaciones** (`automations/`): planificador local cada 30 s con recuperación de ejecuciones perdidas (12 h diarias, 2 días semanales), sin solapamientos, presupuesto por automatización y recordatorios de eventos.
 - **Grafo** (`ui/graphModel.ts` + `ui/views/Graph.tsx`): Graphology + sigma 4 (WebGL) + ForceAtlas2 en un Web Worker; Louvain para comunidades; posiciones y nodos fijados en `graph_positions`.
+
+- **Bóveda Markdown**. Al arrancar, [app.ts](src/app.ts) aplica las migraciones, arranca el planificador e indexa la bóveda. Después agrupa los eventos `vault-changed` en lotes de 300 ms. [vault.ts](src/core/vault.ts) importa notas, tareas, proyectos y objetivos. Los servicios vuelcan los cambios de estas entidades mediante [vaultHook.ts](src/core/vaultHook.ts). El índice local recuerda la ruta, la referencia y el hash de cada archivo. Las notas restringidas quedan fuera de la bóveda.
+- **Terminal y equipo de IA**. [Terminal.tsx](src/ui/views/Terminal.tsx) abre pestañas de terminal y lanza Claude Code o Codex por rol mediante [pty.rs](src-tauri/src/pty.rs). Los roles se coordinan con tareas Markdown y un tablero en la bóveda.
+- **Sincronización entre equipos**. [sync.ts](src/core/sync.ts) configura Syncthing para compartir la bóveda con dispositivos emparejados de la red local. La sincronización de conversaciones de terminal se habilita aparte. Cada instalación mantiene su propio índice SQLite. Véase [Base de datos](DATABASE.md).
 
 ## Interfaz
 

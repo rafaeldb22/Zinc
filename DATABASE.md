@@ -10,8 +10,9 @@ SQLite (rusqlite con SQLite incluido y FTS5) en `<carpeta de datos>/zinc.db`, mo
 
 | Versión | Cambio |
 |---|---|
-| 1 | Esquema inicial (todas las tablas de abajo) |
-| 2 | `messages.restricted`: respuestas basadas en contexto de solo procesamiento local. Las respuestas existentes se marcan como restringidas (cierre seguro) |
+| 1 | Esquema inicial de la aplicación y sus índices FTS5 |
+| 2 | `messages.restricted`: respuestas basadas en contexto de solo procesamiento local. Las respuestas existentes con rol `assistant` se marcan como restringidas (cierre seguro) |
+| 3 | Vínculo a la bóveda: columnas `path` opcionales en `documents`, `tasks`, `projects` y `goals`. Crea `vault_files` y el índice `vault_files_ref` sobre `ref`. |
 
 ## Tablas
 
@@ -23,7 +24,12 @@ SQLite (rusqlite con SQLite incluido y FTS5) en `<carpeta de datos>/zinc.db`, mo
 | Organizador | `tasks`, `task_dependencies`, `task_history`, `events`, `projects`, `project_decisions`, `goals`, `goal_milestones`, `goal_reviews`, `journal_entries` (contenido del usuario y `ai_draft` separados), `inbox_items` |
 | IA | `memories` (con estado `proposed/active/disabled/superseded`, caducidad y sustitución), `conversations`, `messages`, `ai_usage` (tokens, coste, latencia, resultado) |
 | Automatización e integraciones | `automations`, `automation_runs`, `integrations`, `sync_log`, `external_items` (vínculo origen → documento, `unlinked`) |
+| Bóveda | `vault_files` (`path` como clave primaria sin distinguir mayúsculas, `hash` del último contenido sincronizado y `ref` de la entidad) |
 | Sistema | `notifications`, `audit_log` (acción, ref, actor `user/ai/automation/system/integration`), `dashboards`, `backups` |
+
+## Bóveda e índice local
+
+La bóveda Markdown es la fuente de verdad para las notas, tareas, proyectos y objetivos vinculados. [vault.ts](src/core/vault.ts) importa esos archivos a SQLite y registra su hash para evitar reprocesar contenido idéntico. SQLite también conserva datos locales de la aplicación, como el historial de automatizaciones y los ajustes.
 
 ## Convenciones
 

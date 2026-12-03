@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.7.4 · 2026-12-03
+
+- Actualizada la documentación de arquitectura, esquema de datos y hoja de ruta.
+
 ## 0.7.3 · 2026-12-03
 
 - El equipo de IA se abre en un diálogo centrado dentro de Zinc, con desplazamiento en ventanas bajas.

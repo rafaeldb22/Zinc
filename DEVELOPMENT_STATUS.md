@@ -1,5 +1,10 @@
 # Estado del desarrollo
 
+## Documentación del 2026-12-03
+
+- Actualizados `ARCHITECTURE.md` y `DATABASE.md` según el código de la bóveda, terminal, sincronización y migraciones.
+- Comprobados los enlaces relativos de arquitectura y las migraciones 1 a 3 en SQLite en memoria con `node:sqlite`. Verificados el inventario de tablas y los cambios de la migración 3.
+
 ## 0.7.3 (2026-12-03)
 
 - El equipo de IA se abre en un diálogo centrado dentro de Zinc, con desplazamiento en ventanas bajas.
@@ -88,3 +93,7 @@ Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que prod
 1. Probar la app empaquetada a mano: importar una carpeta real, crear notas enlazadas y revisar el grafo.
 2. Configurar Ollama (modo privado) o una clave con presupuesto bajo y validar el asistente.
 3. Montar E2E con `tauri-driver`.
+
+## Documentación · 2026-12-03
+
+- Actualizada la hoja de ruta con los hitos publicados de la 0.5.0 a la 0.7.3 y el trabajo por definir. Contrastada con CHANGELOG.md y el plan de trabajo. Comprobación de diferencias de ROADMAP.md correcta.
