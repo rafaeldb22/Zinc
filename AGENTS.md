@@ -1,6 +1,6 @@
 # Guía para agentes (Zinc)
 
-Lee antes: ARCHITECTURE.md, ROADMAP.md, DEVELOPMENT_STATUS.md. Continúa desde la última fase pendiente; no reinicies el proyecto. Al terminar una sesión, actualiza DEVELOPMENT_STATUS.md con el progreso **real** (comandos ejecutados y resultados).
+Lee antes: ARCHITECTURE.md, ROADMAP.md, DEVELOPMENT_STATUS.md. Guía de uso para personas: docs/GUIA.md (actualízala si cambias algo visible). Continúa desde la última fase pendiente; no reinicies el proyecto. Al terminar una sesión, actualiza DEVELOPMENT_STATUS.md con el progreso **real** (comandos ejecutados y resultados).
 
 ## Comandos
 
@@ -37,10 +37,10 @@ npx tauri build                           # instalador NSIS
 
 ## Mapa rápido
 
-- `src-tauri/src/`: `db.rs`, `files.rs`, `access.rs`, `ai.rs`, `secrets.rs`, `lib.rs`.
+- `src-tauri/src/`: `db.rs`, `files.rs`, `access.rs`, `ai.rs`, `secrets.rs`, `vault.rs`, `pty.rs`, `sync.rs`, `github.rs`, `lib.rs`.
 - `src/core/services/`: documentos, etiquetas/colecciones, relaciones, grafo, búsqueda, tareas, eventos, recurrencia, proyectos, objetivos, personal (memoria, bandeja, notificaciones, entidades), actividad, paneles, ajustes, auditoría.
 - `src/ai/`: types, providers, router, budget, client (`runAI`), rag, assistant (`ask`, `applyProposal`), enrich, conversations.
-- `src/automations/`: engine (planificador, recordatorios), handlers.
+- `src/automations/`: engine (planificador, recordatorios), handlers, organize (Organizador de fondo: coloca notas sin `nivel:` en el grafo).
 - `src/integrations/connectors.ts`: carpetas, Obsidian, GitHub.
-- `src/core/vault.ts` + `frontmatter.ts`: bóveda ↔ índice. `src/core/sync.ts` + `src-tauri/src/sync.rs`: Syncthing. `src-tauri/src/pty.rs` + `ui/views/Terminal.tsx`: terminal IA. `ui/titlebar.tsx`: barra de título y actualizador.
+- `src/core/vault.ts` + `frontmatter.ts`: bóveda ↔ índice. `src/core/sync.ts` + `src-tauri/src/sync.rs`: Syncthing. `src-tauri/src/pty.rs` + `ui/views/Terminal.tsx`: terminal IA (pestañas, Equipo de IA, modelos de Codex, límites de uso con `statusline.js`). `ui/titlebar.tsx`: barra de título y actualizador.
 - `src/ui/`: App, shell, kit, store, hooks, Editor, graphModel, dnd, importer, refs, views/*.

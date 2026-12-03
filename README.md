@@ -6,12 +6,15 @@ Descarga el instalador, ejecútalo y sigue los pasos (se instala solo para tu us
 
 Segundo cerebro para Windows con **una terminal de IA dentro**. Estética de Obsidian, en español y local primero.
 
+**[Guía de uso](docs/GUIA.md)**: instalar, terminal IA, equipo de IA, grafo, Inicio, automatizaciones, sincronización y atajos.
+
 ![Terminal IA](docs/screenshots/terminal.png)
 
 - **Terminal IA**: una terminal real abierta en tu bóveda donde arrancas **Claude Code** o **Codex** con tu propia suscripción (sin claves de API). La IA guarda sola el conocimiento en notas y crea tareas, proyectos y objetivos, para no tener que releer conversaciones.
 - **Bóveda Markdown como Obsidian**: cada nota, tarea, proyecto y objetivo es un archivo `.md` con cabecera YAML. Puedes abrir la misma carpeta con Obsidian.
 - **GitHub integrado**: tus repos como en github.com (código, commits, issues, PRs, releases) y un botón para que la IA trabaje en ellos; ves sus cambios en directo y haces commit y push sin salir de Zinc.
-- **Grafo de conocimiento** con `[[enlaces]]`, etiquetas y comunidades.
+- **Equipo de IA**: varias IAs con roles (Coordinador, Programador, Revisor, Organizador), cada una en su pestaña, coordinadas por un tablero en la bóveda. Y un **Organizador de fondo** que coloca solo las notas en el grafo.
+- **Grafo de conocimiento** con `[[enlaces]]`, etiquetas, niveles y siete formas (orgánico, círculo, anillos, espiral, galaxias, árbol, cuadrícula).
 - **Actividad**: un calendario que muestra lo que se hizo cada día.
 - **Sincronización por wifi** entre tus dispositivos con Syncthing incluido (directa, cifrada, sin servidores).
 - **Tus chats de IA en todos tus equipos**: opcionalmente sincroniza las conversaciones de Claude Code y Codex por wifi y continúalas en el otro equipo.
