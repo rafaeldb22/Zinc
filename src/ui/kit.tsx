@@ -123,7 +123,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}
+    <dialog ref={ref} aria-label={title} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}
       className={cx("m-auto rounded-z border border-line bg-surface text-fg p-0 backdrop:bg-black/50 shadow-xl", wide ? "w-[760px]" : "w-[480px]", "max-w-[94vw] max-h-[88vh]")}>
       {open && (
         <div className="z-pop flex flex-col max-h-[88vh]">

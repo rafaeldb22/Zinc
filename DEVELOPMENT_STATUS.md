@@ -1,5 +1,10 @@
 # Estado del desarrollo
 
+## 0.7.3 (2026-12-03)
+
+- El equipo de IA se abre en un diálogo centrado dentro de Zinc, con desplazamiento en ventanas bajas.
+- Verificado: 87 pruebas Vitest, TypeScript, Vite e instalador NSIS firmado. Pendiente la comprobacion visual en la app instalada.
+
 ## 0.6.0 (2026-12-03)
 
 - Imágenes en notas (`Adjuntos/` de la bóveda, `![[foto.png]]`, pegar con Ctrl+V o botón) y como nodos «Imagen» en el grafo.

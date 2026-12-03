@@ -11,7 +11,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
-import { Button, cx, IconButton, Input, Segmented, TextArea, Toggle } from "../kit";
+import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
 
@@ -136,8 +136,6 @@ interface Start { tool: Tool; model: string; prompt: string; label: string }
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
 function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(open, box, useCallback(() => setOpen(false), []));
   const [goal, setGoal] = useState("");
   const [cfg, setCfg] = useState<Record<RoleId, { on: boolean; tool: Tool }>>(() => {
     const base = Object.fromEntries(ROLES.map((r) => [r.id, { on: r.id !== "organizador", tool: r.tool }])) as Record<RoleId, { on: boolean; tool: Tool }>;
@@ -153,10 +151,10 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
   };
   const org = organiser.data;
   return (
-    <div ref={box} className="relative">
-      <Button size="sm" variant={open ? "primary" : "ghost"} icon={Users} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="h-6">Equipo de IA</Button>
-      {open && (
-        <div role="dialog" aria-label="Equipo de IA" className="z-pop absolute left-0 top-8 z-30 w-[360px] origin-top-left rounded-z border border-line bg-surface p-3 shadow-xl flex flex-col gap-2.5">
+    <>
+      <Button size="sm" variant={open ? "primary" : "ghost"} icon={Users} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} className="h-6">Equipo de IA</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Equipo de IA">
+        <div className="flex flex-col gap-2.5">
           <TextArea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="¿En qué tiene que trabajar el equipo? (opcional: si lo dejas vacío, el Coordinador te lo pregunta)" aria-label="Objetivo del equipo" className="text-xs" />
           <div className="flex flex-col gap-1">
             {ROLES.map((r, i) => (
@@ -174,8 +172,8 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
               label={<span><span className="font-medium text-fg">Organizador de fondo</span><span className="block text-[11px] text-faint">Cada 30 min, con la IA gratuita (Ollama o Gemini), coloca en el grafo las notas que no tienen nivel. Informe en Automatizaciones.</span></span>} />
           </div>
         </div>
-      )}
-    </div>
+      </Modal>
+    </>
   );
 }
 

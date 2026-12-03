@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.7.3 · 2026-12-03
+
+- El equipo de IA se abre en un diálogo centrado dentro de Zinc, con desplazamiento en ventanas bajas.
+
 ## 0.7.2 · 2026-12-03
 
 ### Seguridad

@@ -59,7 +59,7 @@ Es una terminal real (PowerShell) abierta en la bóveda.
 
 Varias IAs trabajando a la vez, cada una con un rol, en su propia pestaña.
 
-1. Terminal IA → **«Equipo de IA»** (a la derecha de las pestañas).
+1. Terminal IA → **«Equipo de IA»** (a la derecha de las pestañas). Se abre un diálogo centrado dentro de Zinc.
 2. Escribe el objetivo. Si lo dejas vacío, el Coordinador te lo pregunta.
 3. Marca los roles y elige Claude o Codex para cada uno.
 4. **Lanzar equipo**: se abre una pestaña por rol y cada IA arranca con sus instrucciones.
