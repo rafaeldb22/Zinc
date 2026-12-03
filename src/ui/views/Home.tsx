@@ -8,6 +8,7 @@ import { projectsNeedingAttention } from "../../core/services/projects";
 import { listGoals, goalProgress, milestones } from "../../core/services/goals";
 import { listInbox } from "../../core/services/personal";
 import { pendingSuggestions } from "../../core/services/relations";
+import { PROVIDER_NAME, type ProviderId } from "../../ai/types";
 import { useData } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
 import { Button, cx, IconButton, Markdown, fmtDate, relTime } from "../kit";
@@ -25,6 +26,8 @@ const WIDGETS: WidgetDef[] = [
   { id: "recent", title: "Documentos recientes", size: 1, render: () => <Recent /> },
   { id: "inbox", title: "Bandeja de entrada", size: 1, render: () => <InboxW /> },
   { id: "suggestions", title: "Conexiones sugeridas", size: 1, render: () => <SuggestionsW /> },
+  { id: "pending", title: "Te toca a ti", size: 1, render: () => <PendingW /> },
+  { id: "tokens", title: "Tokens de IA (30 días)", size: 1, render: () => <TokensW /> },
 ];
 
 export default function Home() {
@@ -160,3 +163,31 @@ function SuggestionsW() {
     : <None>No hay sugerencias pendientes.</None>;
 }
 
+
+/** Tasks "en espera": done by the AI but waiting for the user to try them, answer or decide. */
+function PendingW() {
+  const t = useData(() => listTasks(app.db, { view: "waiting", limit: 20 }), ["tasks"]);
+  if (!t.data?.length) return <None>Nada esperando por ti.</None>;
+  return <>{t.data.map((x) => (
+    <div key={x.id} className="flex items-center gap-1.5 py-0.5 text-[13px]">
+      <IconButton icon={Square} label="Hecho" className="h-6 w-6" onClick={() => void updateTask(app.db, x.id, { status: "done" }).catch(reportError)} />
+      <button type="button" onClick={() => openRef(`task:${x.id}`)} className="flex-1 min-w-0 truncate text-left hover:text-accent">{x.title}</button>
+    </div>
+  ))}</>;
+}
+
+const fmtTokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} k` : String(n);
+
+/** Tokens Zinc's own AI calls used per provider (from ai_usage). The terminal's Claude Code / Codex are not counted. */
+function TokensW() {
+  const r = useData(() => app.db.query<{ provider: string; tin: number; tout: number }>(
+    "SELECT provider, coalesce(sum(input_tokens),0) AS tin, coalesce(sum(output_tokens),0) AS tout FROM ai_usage WHERE created_at >= date('now','-30 days') GROUP BY provider ORDER BY tin + tout DESC"), ["ai"]);
+  if (!r.data?.length) return <None>Zinc aún no ha usado ninguna IA este mes.</None>;
+  const max = Math.max(...r.data.map((x) => x.tin + x.tout), 1);
+  return <>{r.data.map((x) => (
+    <div key={x.provider} className="py-1 text-[13px]">
+      <div className="flex justify-between"><span>{PROVIDER_NAME[x.provider as ProviderId] ?? x.provider}</span><span className="text-[11px] text-faint">{fmtTokens(x.tin)} entrada · {fmtTokens(x.tout)} salida</span></div>
+      <div className="mt-1 h-1.5 rounded-full bg-surface-2"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${((x.tin + x.tout) / max) * 100}%` }} /></div>
+    </div>
+  ))}<p className="mt-2 text-[11px] text-faint">Solo las llamadas de Zinc. Lo que gastas con Claude Code o Codex en la terminal se ve allí con <code>/usage</code> o <code>/status</code>.</p></>;
+}

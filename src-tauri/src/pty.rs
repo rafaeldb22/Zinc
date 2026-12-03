@@ -115,3 +115,18 @@ mod tests {
         assert_eq!(utf8_split(&s[..2]), 1);
     }
 }
+
+/// Models the user's Codex CLI offers, read from the list it caches (`~/.codex/models_cache.json`), so the
+/// picker follows Codex without versioned names in Zinc. Hidden models are left out; empty if Codex never ran.
+#[tauri::command]
+pub fn codex_models(app: tauri::AppHandle) -> Vec<(String, String, String)> {
+    use tauri::Manager;
+    let Ok(home) = app.path().home_dir() else { return vec![] };
+    let Ok(text) = std::fs::read_to_string(home.join(".codex").join("models_cache.json")) else { return vec![] };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return vec![] };
+    let mut list: Vec<&serde_json::Value> = json["models"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    list.retain(|m| m["visibility"].as_str() != Some("hide") && m["slug"].is_string());
+    list.sort_by_key(|m| m["priority"].as_i64().unwrap_or(i64::MAX));
+    let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    list.into_iter().map(|m| (s(&m["slug"]), s(&m["display_name"]), s(&m["description"]))).collect()
+}

@@ -28,12 +28,12 @@ describe("graph model", () => {
     expect(buildGraph({ data, settings: { ...DEFAULT_GRAPH_SETTINGS, depth: 2 }, center: "doc:a" }).order).toBe(3);
   });
   it("matches group queries", () => {
-    const n = { label: "Álgebra lineal", folder: "Uni/Mates", type: "note", tags: ["mates"], project: "TFG" };
+    const n = { label: "Álgebra lineal", folder: "Uni/Mates", type: "note", tags: ["mates"], project: "Zinc" };
     expect(matchGroup("tag:mates", n)).toBe(true);
     expect(matchGroup("path:uni", n)).toBe(true);
     expect(matchGroup("path:un", n)).toBe(false);
     expect(matchGroup("type:file", n)).toBe(false);
-    expect(matchGroup("project:tfg", n)).toBe(true);
+    expect(matchGroup("project:zinc", n)).toBe(true);
     expect(matchGroup("lineal", n)).toBe(true);
     const g = buildGraph({ data, settings: { ...DEFAULT_GRAPH_SETTINGS, colorBy: "groups", groups: [{ query: "path:Uni", color: "#ff0000" }] } });
     expect(g.getNodeAttribute("doc:a", "color")).toBe("#ff0000");
@@ -54,7 +54,7 @@ describe("graph shapes", () => {
   for (let i = 0; i < 40; i++) g.addNode(`n${i}`, { label: `N${i}`, color: i % 3 ? "#aaa" : "#bbb", x: 0, y: 0 });
   for (let i = 1; i < 40; i++) g.addEdge("n0", `n${i}`);
   it("places every node, on distinct points", () => {
-    for (const s of ["circle", "rings", "spiral"] as const) {
+    for (const s of ["circle", "rings", "spiral", "grid", "clusters", "tree"] as const) {
       const p = shapeLayout(g, s);
       expect(p.size).toBe(40);
       expect(new Set([...p.values()].map((v) => `${v.x.toFixed(3)},${v.y.toFixed(3)}`)).size).toBe(40);
@@ -65,6 +65,14 @@ describe("graph shapes", () => {
     expect(shapeLayout(g, "rings").get("n0")).toEqual({ x: 0, y: 0 });
     const sp = shapeLayout(g, "spiral"), r0 = Math.hypot(sp.get("n0")!.x, sp.get("n0")!.y);
     for (const [k, v] of sp) if (k !== "n0") expect(Math.hypot(v.x, v.y)).toBeGreaterThan(r0);
+  });
+  it("tree puts higher levels above lower ones", () => {
+    const t = new Graph({ type: "undirected" });
+    t.addNode("c", { level: "central", x: 0, y: 0 }); t.addNode("p", { level: "principal", x: 0, y: 0 }); t.addNode("d", { level: "detalle", x: 0, y: 0 }); t.addNode("x", { x: 0, y: 0 });
+    const p = shapeLayout(t, "tree");
+    expect(p.get("c")!.y).toBeLessThan(p.get("p")!.y);
+    expect(p.get("p")!.y).toBeLessThan(p.get("d")!.y);
+    expect(p.get("d")!.y).toBeLessThan(p.get("x")!.y);
   });
 });
 

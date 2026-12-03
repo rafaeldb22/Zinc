@@ -95,6 +95,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
+            pty::codex_models,
             sync::sync_api,
             github::gh_api,
             github::gh_reset,

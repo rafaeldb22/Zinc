@@ -1,17 +1,17 @@
 // The heart of Zinc 0.2: a real terminal (ConPTY) opened in the vault, where Claude Code or Codex run with
 // the user's own subscription. The vault's CLAUDE.md / AGENTS.md teach them to write notes, tasks, projects
 // and goals as Markdown; the vault watcher brings those into Zinc as they are written.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { Check, ChevronDown, Cpu, FolderOpen, History, Play, RotateCcw, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Cpu, FolderOpen, History, Palette, Play, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
-import { Button, cx, IconButton, Input, Segmented, Select } from "../kit";
+import { Button, cx, IconButton, Input, Segmented } from "../kit";
 import { token } from "../theme";
 
 type Tool = "claude" | "codex";
@@ -26,20 +26,32 @@ const MODELS: Record<Tool, { id: string; label: string; desc: string }[]> = {
   ],
   codex: [{ id: "", label: "Predeterminado", desc: "El de tu configuración de Codex" }],
 };
+// Codex's own list (from its cache, see pty.rs); loaded once, empty until Codex has run on this PC.
+let codexModels: Promise<{ id: string; label: string; desc: string }[]> | null = null;
+const loadCodexModels = () => (codexModels ??= invoke<[string, string, string][]>("codex_models")
+  .then((l) => l.map(([id, label, desc]) => ({ id, label, desc }))).catch(() => []));
+
+/** Closes a popover on a click outside it or Escape. */
+function useDismiss(open: boolean, box: RefObject<HTMLDivElement | null>, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("pointerdown", away); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open, box, close]);
+}
 
 /** Pill + animated popover to pick the model; "Otro" accepts any name the CLI understands. */
 function ModelPicker({ tool, value, onChange }: { tool: Tool; value: string; onChange: (m: string) => void }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const known = MODELS[tool].find((m) => m.id === value);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", away); document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
+  const [extra, setExtra] = useState<{ id: string; label: string; desc: string }[]>([]);
+  useEffect(() => { if (tool === "codex") void loadCodexModels().then(setExtra); else setExtra([]); }, [tool]);
+  const models = [...MODELS[tool], ...extra];
+  const known = models.find((m) => m.id === value);
+  useDismiss(open, box, useCallback(() => setOpen(false), []));
   const pick = (m: string) => { onChange(m); setOpen(false); };
   return (
     <div ref={box} className="relative">
@@ -51,8 +63,8 @@ function ModelPicker({ tool, value, onChange }: { tool: Tool; value: string; onC
         <ChevronDown size={13} strokeWidth={2} aria-hidden className={cx("transition-transform duration-200", open && "rotate-180")} />
       </button>
       {open && (
-        <div role="listbox" aria-label="Modelo" className="z-pop absolute left-0 top-9 z-30 w-64 origin-top-left rounded-z border border-line bg-surface p-1 shadow-xl">
-          {MODELS[tool].map((m, i) => (
+        <div role="listbox" aria-label="Modelo" className="z-pop absolute left-0 top-9 z-30 w-72 max-h-[70vh] overflow-y-auto origin-top-left rounded-z border border-line bg-surface p-1 shadow-xl">
+          {models.map((m, i) => (
             <button key={m.id || "default"} type="button" role="option" aria-selected={value === m.id} onClick={() => pick(m.id)}
               style={{ animationDelay: `${i * 30}ms` }}
               className={cx("z-fade flex w-full items-start gap-2 rounded-[4px] px-2 py-1.5 text-left transition-colors", value === m.id ? "bg-accent/15" : "hover:bg-surface-2")}>
@@ -98,7 +110,38 @@ export const TERM_THEMES: Record<string, TermScheme> = {
   papel: { label: "Papel", background: "#f6f1e7", foreground: "#3b3a36", cursor: "#7c5cff", selectionBackground: "#ddd3c0", black: "#3b3a36", red: "#b5403a", green: "#4f7a3a", yellow: "#a1701f", blue: "#3864a8", magenta: "#8a4fa8", cyan: "#2f7f80", white: "#e9e2d4", brightBlack: "#8b867a" },
 };
 
-function theme(name: string) {
+/** Palette button + popover of little terminal previews, one per scheme. */
+function ThemePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(open, box, useCallback(() => setOpen(false), []));
+  const options = [["zinc", "Zinc (sigue a la app)"], ...Object.entries(TERM_THEMES).map(([k, v]) => [k, v.label])] as [string, string][];
+  return (
+    <div ref={box} className="relative">
+      <IconButton icon={Palette} label="Tema de la terminal" active={open} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
+      {open && (
+        <div role="listbox" aria-label="Tema de la terminal" className="z-pop absolute right-0 top-9 z-30 w-[300px] origin-top-right rounded-z border border-line bg-surface p-2 shadow-xl grid grid-cols-2 gap-2">
+          {options.map(([k, label], i) => {
+            const t = theme(k);
+            return (
+              <button key={k} type="button" role="option" aria-selected={value === k} onClick={() => { onChange(k); setOpen(false); }}
+                style={{ animationDelay: `${i * 30}ms` }}
+                className={cx("z-fade z-press rounded-[6px] border p-1 text-left transition-all duration-200", value === k ? "border-accent ring-2 ring-accent/30" : "border-line hover:border-accent/50")}>
+                <div className="rounded-[4px] px-2 py-1.5 font-mono text-[10px] leading-4" style={{ background: t.background, color: t.foreground }}>
+                  <div><span style={{ color: t.green ?? t.cursor }}>❯</span> claude</div>
+                  <div className="flex gap-1 mt-1">{[t.red, t.yellow, t.green, t.blue, t.magenta, t.cyan].map((c, j) => <span key={j} className="h-1.5 w-3 rounded-full" style={{ background: c ?? t.cursor }} />)}</div>
+                </div>
+                <div className="flex items-center gap-1 px-1 pt-1 text-[11px] text-fg">{value === k && <Check size={11} strokeWidth={3} className="text-accent" aria-hidden />}{label}</div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function theme(name: string): Record<string, string> {
   const t = TERM_THEMES[name];
   if (t) { const { label: _l, ...colors } = t; return { ...colors, cursorAccent: t.background }; }
   return {
@@ -107,7 +150,37 @@ function theme(name: string) {
   };
 }
 
+/** Several terminals side by side as tabs, each its own shell (Claude in one, Codex in another…). */
 export default function Terminal({ active }: { active: boolean }) {
+  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null }[]>([{ id: 1, tool: null }]);
+  const [cur, setCur] = useState(1);
+  const next = useRef(2);
+  const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
+  const close = (id: number) => setTabs((t) => {
+    const rest = t.filter((x) => x.id !== id);
+    if (cur === id) setCur(rest[Math.max(0, t.findIndex((x) => x.id === id) - 1)]!.id);
+    return rest;
+  });
+  return (
+    <div className={cx("flex-1 min-h-0 flex-col", active ? "flex" : "hidden")}>
+      <div role="tablist" aria-label="Terminales" className="flex items-center gap-0.5 h-8 px-2 bg-bg border-b border-line shrink-0">
+        {tabs.map((t, i) => (
+          <div key={t.id} className={cx("group flex items-center h-6 rounded-z text-xs transition-colors", cur === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface")}>
+            <button type="button" role="tab" aria-selected={cur === t.id} onClick={() => setCur(t.id)} className="flex items-center gap-1.5 pl-2 pr-1 h-full">
+              {t.tool && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden />}Terminal {i + 1}{t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}
+            </button>
+            {tabs.length > 1 && <button type="button" aria-label={`Cerrar terminal ${i + 1}`} title="Cerrar" onClick={() => close(t.id)} className="mr-1 grid h-4 w-4 place-items-center rounded opacity-50 hover:opacity-100 hover:bg-surface"><X size={11} aria-hidden /></button>}
+          </div>
+        ))}
+        <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
+      </div>
+      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1}
+        onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
+    </div>
+  );
+}
+
+function TerminalPane({ active, first, onRunning }: { active: boolean; first: boolean; onRunning: (t: Tool | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -121,6 +194,9 @@ export default function Terminal({ active }: { active: boolean }) {
   const cwdRef = useRef<string | null>(null);
   const current = useRef<Channel<string> | null>(null);
   const route = useUi((s) => s.route);
+  // A tab opened later must not replay the route that opened the first one (e.g. «Abrir Claude Code»).
+  const mountRoute = useRef(first ? null : route);
+  useEffect(() => onRunning(running), [running]); // eslint-disable-line react-hooks/exhaustive-deps
   const vaultDir = useData(() => app.platform.vaultDir(), []);
 
   const spawn = async (dir: string | null = null) => {
@@ -180,7 +256,7 @@ export default function Terminal({ active }: { active: boolean }) {
   useEffect(() => { if (active) { requestAnimationFrame(() => { fit.current?.fit(); term.current?.focus(); }); } }, [active]);
   // The command palette can ask for a tool: «Abrir Claude Code en la terminal».
   useEffect(() => {
-    if (route.view !== "terminal") return;
+    if (route.view !== "terminal" || !active || route === mountRoute.current) return;
     if (route.arg === "claude" || route.arg === "codex") {
       setTool(route.arg);
       void launch(route.arg, pref(`zinc.term.model.${route.arg}`, ""));
@@ -218,10 +294,7 @@ export default function Terminal({ active }: { active: boolean }) {
               <Button size="sm" onClick={() => void spawn().catch(reportError)}>Volver a la bóveda</Button>
             </>
           ) : <span className="text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
-          <Select aria-label="Tema de la terminal" title="Tema de la terminal" value={scheme} onChange={(e) => pickScheme(e.target.value)} className="h-7 text-xs w-auto">
-            <option value="zinc">Tema: Zinc</option>
-            {Object.entries(TERM_THEMES).map(([k, v]) => <option key={k} value={k}>Tema: {v.label}</option>)}
-          </Select>
+          <ThemePicker value={scheme} onChange={pickScheme} />
           <IconButton icon={FolderOpen} label="Abrir la carpeta" onClick={() => { const d = cwd ?? vaultDir.data; if (d) void openPath(d).catch(reportError); }} />
           <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
         </div>

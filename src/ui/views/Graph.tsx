@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Sigma, { DEFAULT_STYLES } from "sigma";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import type Graph from "graphology";
-import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, type LucideIcon } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, Grid3x3, Boxes, GitFork, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
 import { getSetting, setSetting } from "../../core/services/settings";
@@ -11,6 +11,8 @@ import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, shapeLa
 const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
   { id: "organic", label: "Orgánico (fuerzas)", icon: Waypoints }, { id: "circle", label: "Círculo", icon: Circle },
   { id: "rings", label: "Anillos", icon: Target }, { id: "spiral", label: "Espiral", icon: Orbit },
+  { id: "clusters", label: "Galaxias (por grupo)", icon: Boxes }, { id: "tree", label: "Árbol (por nivel)", icon: GitFork },
+  { id: "grid", label: "Cuadrícula", icon: Grid3x3 },
 ];
 const MIN_RATIO = 0.03, MAX_RATIO = 6;
 import { useData, useDebounced } from "../hooks";

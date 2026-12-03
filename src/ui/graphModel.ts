@@ -150,7 +150,7 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
   return g;
 }
 
-export type GraphShape = "organic" | "circle" | "rings" | "spiral";
+export type GraphShape = "organic" | "circle" | "rings" | "spiral" | "grid" | "clusters" | "tree";
 
 /**
  * Target positions for the geometric shapes (sigma rescales to fit, so units are arbitrary).
@@ -178,9 +178,50 @@ export function shapeLayout(g: Graph, shape: Exclude<GraphShape, "organic">): Ma
       take.forEach((k, j) => { const t = (j / take.length) * Math.PI * 2 + ring * 0.6; out.set(k, { x: Math.cos(t) * r, y: Math.sin(t) * r }); });
       i += take.length; ring++;
     }
+  } else if (shape === "grid") {
+    // Square grid, colour groups kept together, hubs first.
+    const col = (k: string) => String(g.getNodeAttribute(k, "color") ?? "");
+    const order = [...byDegree].sort((a, b) => col(a).localeCompare(col(b)));
+    const side = Math.ceil(Math.sqrt(order.length)), STEP = 16, half = ((side - 1) * STEP) / 2;
+    order.forEach((k, i) => out.set(k, { x: (i % side) * STEP - half, y: Math.floor(i / side) * STEP - half }));
+  } else if (shape === "clusters") {
+    // One small sunflower per colour group ("galaxies"), the groups spread around a circle.
+    const groups = new Map<string, string[]>();
+    for (const k of byDegree) { const c = String(g.getNodeAttribute(k, "color") ?? ""); (groups.get(c) ?? groups.set(c, []).get(c)!).push(k); }
+    const list = [...groups.values()].sort((a, b) => b.length - a.length);
+    const radius = (n: number) => 10 * Math.sqrt(n) + 12;
+    const ring = list.reduce((sum, ks) => sum + 2 * radius(ks.length), 0);
+    const R = list.length > 1 ? Math.max(ring / (2 * Math.PI), radius(list[0]!.length) * 1.2) : 0;
+    let acc = 0;
+    for (const ks of list) {
+      const t = ((acc + radius(ks.length)) / ring) * Math.PI * 2 - Math.PI / 2;
+      acc += 2 * radius(ks.length);
+      const cx = Math.cos(t) * R, cy = Math.sin(t) * R;
+      for (const [k, v] of sunflower(ks)) out.set(k, { x: cx + v.x, y: cy + v.y });
+    }
+  } else if (shape === "tree") {
+    // Levels top-down: central, principal, subtema, detalle, then everything else; long rows wrap.
+    const DEPTH: Record<string, number> = { central: 0, principal: 1, subtema: 2, detalle: 3 };
+    const rows: string[][] = [[], [], [], [], []];
+    for (const k of byDegree) rows[DEPTH[String(g.getNodeAttribute(k, "level"))] ?? 4]!.push(k);
+    const STEP = 16, ROW = 40, WRAP = 40;
+    let y = 0;
+    for (const row of rows) {
+      if (!row.length) continue;
+      for (let i = 0; i < row.length; i += WRAP) {
+        const chunk = row.slice(i, i + WRAP), half = ((chunk.length - 1) * STEP) / 2;
+        chunk.forEach((k, j) => out.set(k, { x: j * STEP - half, y }));
+        y += i + WRAP < row.length ? STEP * 1.2 : ROW;
+      }
+    }
   } else {
-    const GOLDEN = Math.PI * (3 - Math.sqrt(5));
-    byDegree.forEach((k, i) => { const r = 10 * Math.sqrt(i + 0.5), t = i * GOLDEN; out.set(k, { x: Math.cos(t) * r, y: Math.sin(t) * r }); });
+    for (const [k, v] of sunflower(byDegree)) out.set(k, v);
   }
   return out;
+}
+
+/** Golden-angle spiral: first key in the middle, the rest evenly spread outwards. */
+function sunflower(keys: string[]): Map<string, { x: number; y: number }> {
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  return new Map(keys.map((k, i) => { const r = 10 * Math.sqrt(i + 0.5), t = i * GOLDEN; return [k, { x: Math.cos(t) * r, y: Math.sin(t) * r }]; }));
 }

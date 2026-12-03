@@ -108,7 +108,7 @@ export async function deleteTask(db: Db, id: string, actor: Actor = "user") {
   bus.emit("tasks");
 }
 
-export type TaskView = "all" | "today" | "upcoming" | "overdue" | "completed" | "open";
+export type TaskView = "all" | "today" | "upcoming" | "overdue" | "completed" | "open" | "waiting";
 export interface TaskFilter { view?: TaskView; projectId?: string | null; parentId?: string | null; priority?: number; today?: string; limit?: number }
 
 export async function listTasks(db: Db, f: TaskFilter = {}): Promise<Task[]> {
@@ -122,6 +122,7 @@ export async function listTasks(db: Db, f: TaskFilter = {}): Promise<Task[]> {
     case "upcoming": where.push(open, "substr(due_date,1,10) > ?"); params.push(today); break;
     case "overdue": where.push(open, "substr(due_date,1,10) < ?"); params.push(today); break;
     case "completed": where.push("status = 'done'"); break;
+    case "waiting": where.push("status = 'waiting'"); break;
     case "all": break;
   }
   if (f.projectId !== undefined) { where.push(f.projectId === null ? "project_id IS NULL" : "project_id = ?"); if (f.projectId) params.push(f.projectId); }

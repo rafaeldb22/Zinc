@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.7.0 · 2026-12-03
+
+### Añadido
+- **Varias terminales a la vez**: pestañas en la Terminal IA. «+» abre otra con su propio shell (por ejemplo Claude Code en una y Codex en otra) y la «x» la cierra.
+- **Modelos de Codex**: el selector de modelo muestra los que ofrece tu Codex, leídos de su propia lista (`~/.codex/models_cache.json`).
+- **Formas nuevas del grafo**: Galaxias (un racimo por grupo), Árbol (por nivel) y Cuadrícula.
+- **Inicio**: widgets «Te toca a ti» (tareas en espera) y «Tokens de IA (30 días)» (tokens por proveedor de las llamadas de Zinc).
+
+### Cambiado
+- Selector de temas de la terminal: botón de paleta con miniaturas de cada tema.
+
+### Arreglado
+- Zoom con dos dedos (pellizco) en el touchpad sobre el grafo: WebView2 no entregaba el gesto a la página. El resto de la app ya no se amplía con Ctrl+rueda.
+
 ## 0.6.0 · 2026-12-03
 
 ### Añadido
