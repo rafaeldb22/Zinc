@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.7.6 · 2026-12-03
+
+- Los roles del Equipo de IA abren terminales interactivas de Claude Code o Codex.
+- El Coordinador ve cuándo un rol registra una entrega en el tablero. Cada rol puede compartir una selección o salida reciente tras revisarla.
+- Los encargos, preguntas y entregas de cada equipo se coordinan por su identificador en el tablero.
+
 ## 0.7.5 · 2026-12-03
 
 - El Coordinador puede repartir encargos a sesiones conectadas de Codex desde el tablero. Zinc guarda la cola y los acuses.

@@ -41,3 +41,9 @@ export function approvalKey(method: string, params?: Record<string, unknown>): s
   if (typeof params?.threadId !== "string" || typeof params.turnId !== "string" || typeof params.itemId !== "string") return;
   return JSON.stringify([method, params.threadId, params.turnId, params.itemId, params.approvalId ?? params.startedAtMs]);
 }
+
+
+export function completedRoles(board: string, teamId: string): string[] {
+  const prefix = `- zinc-entrega ${teamId} `;
+  return DESTINATIONS.filter((role) => board.split(/\r?\n/).includes(prefix + role));
+}

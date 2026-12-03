@@ -56,18 +56,6 @@ Es una terminal real (PowerShell) abierta en la bóveda.
 > Abre la IA desde Zinc. Si la abres en otra carpeta, no lee el `CLAUDE.md` de la bóveda y no sabe que está en Zinc.
 
 
-### Reparto entre sesiones Codex
-
-En **Equipo de IA**, selecciona Codex para todos los roles que quieras conectar. Zinc abre una pestaña de sesión para cada rol y restaura esas pestañas al volver a abrir la aplicación. La primera vez que se abra un equipo conectado, el Coordinador recibe el objetivo indicado al lanzarlo.
-
-Para repartir desde la bóveda, crea una ficha Markdown con `tipo: tarea` en `Tareas/` y añade una línea al **Tablero del equipo**. Usa un identificador nuevo por encargo.
-
-```text
-- zinc-reparto {"id":"ronda-1-revisor","rol":"revisor","tarea":"Tareas/Revisar Zinc.md"}
-```
-
-Los destinos son `programador`, `revisor` y `organizador`. Cuando el destinatario está ocupado la ficha sigue en cola y Zinc registra el motivo en el tablero. Cada solicitud de aprobación de cambios o comandos aparece en la pestaña que la pidió. Si una aprobación queda interrumpida al reiniciar, Zinc registra la interrupción en el tablero antes de continuar el reparto. Si se pierde el acuse, Zinc consulta el historial y señala cualquier caso que requiera comprobar el hilo antes de emitir otro identificador.
-
 ## 4. Equipo de IA
 
 Varias IAs trabajando a la vez, cada una con un rol, en su propia pestaña.
@@ -84,7 +72,9 @@ Varias IAs trabajando a la vez, cada una con un rol, en su propia pestaña.
 | Revisor | Prueba lo que está en espera y lo marca hecho o lo devuelve a pendiente. |
 | Organizador | Guarda las decisiones en notas y ordena el grafo. |
 
-Se coordinan por la nota **«Tablero del equipo»** de la bóveda: antes de coger algo lo apuntan ahí, y no tocan lo que otro tiene en curso. Si a una IA aún no le han dado trabajo, espera un minuto y vuelve a mirar, hasta 10 veces. Puedes escribir en cualquier pestaña para corregir a una IA.
+Cada pestaña es una terminal interactiva y admite mensajes y aprobaciones del agente. Los roles intercambian preguntas, encargos y entregas en el **Tablero del equipo**. Al terminar, el agente deja sus comprobaciones y los extractos pertinentes de la salida para que el Coordinador pueda revisar la entrega y responder en el tablero.
+
+Para compartir texto real de la terminal, usa **Compartir salida con Coordinador**, revisa el extracto y pulsa **Compartir**. Zinc guarda el texto editado en la bóveda para que el Coordinador pueda consultarlo.
 
 En el mismo panel está el interruptor del **Organizador de fondo** (ver [Automatizaciones](#10-automatizaciones)).
 

@@ -14,7 +14,7 @@ import { reportError, useUi } from "../store";
 import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
-import TeamPane from "./TeamPane";
+import { BOARD, completedRoles } from "../../core/teamDispatch";
 
 type Tool = "claude" | "codex";
 const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
@@ -121,22 +121,21 @@ export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool; brief:
     brief: "Eres el ORGANIZADOR. Guarda en notas las decisiones del equipo, ponles nivel, ↑ [[Padre]] y ## Mapa según CLAUDE.md, enlaza ideas y apunta en el Registro del plan de trabajo del proyecto lo que el equipo termine." },
 ];
 
-export function teamPrompt(role: RoleId, goal: string, members: string[], connected = false): string {
+export function teamPrompt(role: RoleId, goal: string, members: string[], teamId = ""): string {
   const r = ROLES.find((x) => x.id === role)!;
   return [
     `Trabajas en un equipo de IAs, cada una en su pestaña de la terminal de Zinc: ${members.join(", ")}.`,
     `Objetivo del equipo: ${goal.trim() || (role === "coordinador" ? "pregúntaselo al usuario" : "lo que el Coordinador reparta")}.`,
     r.brief,
     "Os coordináis por la nota «Tablero del equipo» de Notas/ (créala si no existe, como subtema del proyecto del objetivo): léela antes de empezar algo, apúntate en lo que coges y no toques lo que otro tiene en curso.",
-    connected
-      ? role === "coordinador"
-        ? 'Para enviar un encargo, añade una línea al tablero con este formato: - zinc-reparto {"id":"identificador-nuevo","rol":"programador","tarea":"Tareas/Nombre.md"}. Usa un identificador nuevo por encargo y uno de los roles programador, revisor u organizador.'
-        : "Zinc te avisará cuando recibas un encargo. Atiende solo la ficha indicada en el mensaje de reparto."
-      : role === "coordinador" ? "" : "Si aún no hay nada para ti, espera un minuto (Start-Sleep 60) y vuelve a mirar el tablero, hasta 10 veces.",
+    `Identificador del equipo: ${teamId}. Inclúyelo en cada mensaje del tablero y atiende solo mensajes de este equipo dirigidos a tu rol. Escribe ahí preguntas y respuestas con remitente, destinatario y ficha.` ,
+    role === "coordinador"
+      ? `Tras repartir, consulta el tablero cada 30 segundos mientras haya encargos activos. Lee las entregas. Busca también en Notas/ los archivos que empiezan por Salida ${teamId} y lee los que correspondan a la entrega. Contrasta sus resultados y evidencias con las fichas y archivos modificados. Responde con tu revisión o pide correcciones en el tablero.`
+      : "Al terminar cada encargo, escribe una entrega dirigida al Coordinador indicando ficha, resultado, archivos, comprobaciones y salida pertinente de tu terminal. Omite secretos y datos privados. Cierra la entrega con una línea literal - zinc-entrega EQUIPO ROL , sustituyendo EQUIPO por el identificador de tu equipo y ROL por tu rol en minúsculas. Escribe la línea solo después de guardar la evidencia. Si esperas una respuesta o un encargo, consulta el tablero cada 30 segundos hasta 20 veces.",
   ].filter(Boolean).join(" ");
 }
 
-interface Start { tool: Tool; model: string; prompt: string; label: string; connectedRole?: RoleId }
+interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId }
 
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
 function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
@@ -150,9 +149,9 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
   const organiser = useData(async () => (await listAutomations(app.db)).find((a) => a.kind === "graph_organize") ?? null, ["automations"]);
   const chosen = ROLES.filter((r) => cfg[r.id].on);
   const launch = () => {
-    const connected = chosen.every((r) => cfg[r.id].tool === "codex");
+    const teamId = crypto.randomUUID();
     const names = chosen.map((r) => `${r.name} (${TOOL_LABEL[cfg[r.id].tool]})`);
-    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names, connected), label: r.name, connectedRole: connected ? r.id : undefined })));
+    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names, teamId), label: r.name, teamId, role: r.id })));
     setOpen(false);
   };
   const org = organiser.data;
@@ -234,30 +233,33 @@ function theme(name: string): Record<string, string> {
 
 /** Several terminals side by side as tabs, each its own shell (Claude in one, Codex in another…). */
 export default function Terminal({ active }: { active: boolean }) {
-  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>(() => {
-    try {
-      const restored = (JSON.parse(pref("zinc.team.open", "[]")) as Start[]).filter((start) => start.connectedRole);
-      return [{ id: 1, tool: null }, ...restored.map((start, i) => ({ id: i + 2, tool: start.tool, start }))];
-    } catch { return [{ id: 1, tool: null }]; }
-  });
+  const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
   const [cur, setCur] = useState(1);
+  const [board, setBoard] = useState("");
+  const hasTeam = tabs.some((tab) => tab.start);
+  useEffect(() => {
+    if (!hasTeam) return;
+    let active = true;
+    async function readBoard() {
+      try {
+        const content = await app.platform.vaultRead(BOARD);
+        if (active) setBoard(content);
+      } catch {
+        if (active) setBoard("");
+      }
+    }
+    void readBoard();
+    const timer = setInterval(() => void readBoard(), 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [hasTeam]);
   const next = useRef(tabs.length + 1);
   const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
   const team = (members: Start[]) => {
-    const activeRoles = new Set(tabs.flatMap((tab) => tab.start?.connectedRole ? [tab.start.connectedRole] : []));
-    const selected = members.filter((member) => !member.connectedRole || !activeRoles.has(member.connectedRole));
-    if (!selected.length) return;
-    if (selected.some((member) => member.connectedRole)) {
-      setPref("zinc.team.open", JSON.stringify([...tabs.flatMap((tab) => tab.start?.connectedRole ? [tab.start] : []), ...selected]));
-    }
-    const fresh = selected.map((start) => ({ id: next.current++, tool: null, start }));
+    const fresh = members.map((start) => ({ id: next.current++, tool: null, start }));
     setTabs((t) => [...t, ...fresh]); setCur(fresh[0]!.id);
   };
   const close = (id: number) => setTabs((t) => {
     const rest = t.filter((x) => x.id !== id);
-    if (t.some((tab) => tab.id === id && tab.start?.connectedRole)) {
-      setPref("zinc.team.open", JSON.stringify(rest.flatMap((tab) => tab.start?.connectedRole ? [tab.start] : [])));
-    }
     if (cur === id) setCur(rest[Math.max(0, t.findIndex((x) => x.id === id) - 1)]!.id);
     return rest;
   });
@@ -283,7 +285,13 @@ export default function Terminal({ active }: { active: boolean }) {
         <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
         <div className="ml-auto"><TeamButton onLaunch={team} /></div>
       </div>
-      {tabs.map((t) => t.start?.connectedRole ? <TeamPane key={t.id} role={t.start.connectedRole} model={t.start.model} prompt={t.start.prompt} active={active && cur === t.id} /> : <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
+      {tabs.filter((t) => t.id === cur && t.start?.role === "coordinador").map(({ id, start }) => {
+        const deliveries = completedRoles(board, start!.teamId);
+        return deliveries.length > 0 && <p key={id} role="status" className="px-3 py-1 text-xs text-muted">
+          Entregas en el tablero: {ROLES.filter((role) => deliveries.includes(role.id)).map((role) => role.name).join(", ")}
+        </p>;
+      })}
+      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
     </div>
   );
@@ -297,6 +305,29 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
   const [tool, setTool] = useState<Tool>(() => pref("zinc.term.tool", "claude") as Tool);
   const [model, setModel] = useState(() => pref(`zinc.term.model.${pref("zinc.term.tool", "claude")}`, ""));
   const [running, setRunning] = useState<Tool | null>(null);
+  const [output, setOutput] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  function previewOutput() {
+    const terminal = term.current;
+    if (!terminal) return;
+    const buffer = terminal.buffer.active;
+    const lines: string[] = [];
+    for (let i = Math.max(0, buffer.length - 200); i < buffer.length; i++) {
+      lines.push(buffer.getLine(i)?.translateToString(true) ?? "");
+    }
+    setOutput((terminal.getSelection() || lines.join("\n")).trim().slice(-16000));
+  }
+  async function shareOutput() {
+    if (!start || !output?.trim() || sharing) return;
+    setSharing(true);
+    try {
+      const title = `Salida ${start.teamId} ${start.role} ${crypto.randomUUID()}`;
+      const excerpt = output.trim().split(/\r?\n/).map((line) => "    " + line).join("\n");
+      await app.platform.vaultWrite(`Notas/${title}.md`, `# ${title}\n\nSalida compartida de la terminal de ${start.label}.\n\n${excerpt}\n`);
+      setOutput(null);
+    } catch (error) { reportError(error); }
+    finally { setSharing(false); }
+  }
   const [scheme, setScheme] = useState(() => pref("zinc.term.theme", "zinc"));
   const schemeRef = useRef(scheme);
   const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
@@ -408,6 +439,16 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
           <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
         </div>
       </div>
+      {start && start.role !== "coordinador" && <div className="px-3 py-1 border-b border-line">
+        <Button size="sm" onClick={previewOutput}>Compartir salida con Coordinador</Button>
+      </div>}
+      <Modal open={output !== null} onClose={() => { if (!sharing) setOutput(null); }} title="Compartir salida con Coordinador">
+        <div className="flex flex-col gap-2">
+          <p className="text-xs text-muted">Revisa el texto antes de guardarlo en la bóveda. Quita datos privados y conserva la salida de esta entrega.</p>
+          <TextArea rows={10} aria-label="Salida de terminal" value={output ?? ""} readOnly={sharing} onChange={(event) => setOutput(event.target.value)} />
+          <Button size="sm" variant="primary" disabled={sharing || !output?.trim()} onClick={() => void shareOutput()}>Compartir</Button>
+        </div>
+      </Modal>
       <div ref={host} className="flex-1 min-h-0" onMouseDown={() => term.current?.focus()} />
       <div className="h-7 shrink-0 flex items-center gap-2 px-3 border-t border-line text-[11px] text-faint bg-bg">
         {cwd ? <>Trabajando en <code className="text-muted">{cwd}</code>: la IA cambia el repositorio y sigue guardando notas y tareas en la bóveda. Revisa los cambios en GitHub → Cambios.</> : <>Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.</>}

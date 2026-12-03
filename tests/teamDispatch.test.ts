@@ -32,3 +32,10 @@ it("identifica una aprobación reemitida por el ítem de Codex y distingue callb
   expect(approvalKey(method, { ...request, approvalId: "otro" })).not.toBe(approvalKey(method, request));
   expect(approvalKey("item/tool/requestUserInput", request)).toBeUndefined();
 });
+
+
+it("shows only completed roles from the current terminal team", async () => {
+  const { completedRoles } = await import("../src/core/teamDispatch");
+  const board = ["- zinc-entrega other revisor", "- zinc-entrega current programador", "- zinc-entrega current programador", "- zinc-entrega current revisor extra"].join("\r\n");
+  expect(completedRoles(board, "current")).toEqual(["programador"]);
+});

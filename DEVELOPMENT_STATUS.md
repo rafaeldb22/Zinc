@@ -111,3 +111,9 @@ Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que prod
 ## Documentación · 2026-12-03
 
 - Actualizada la hoja de ruta con los hitos publicados de la 0.5.0 a la 0.7.3 y el trabajo por definir. Contrastada con CHANGELOG.md y el plan de trabajo. Comprobación de diferencias de ROADMAP.md correcta.
+
+
+## 0.7.6
+
+- Terminales interactivas para todos los roles. Aviso de entregas en el Coordinador y extractos compartidos mediante revisión explícita.
+- Verificado con npm test (92 pruebas), git diff --check y npm run tauri -- build --ci con firma. Pendiente comprobar la coordinación con agentes reales en escritorio.

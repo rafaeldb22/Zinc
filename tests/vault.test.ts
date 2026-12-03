@@ -149,9 +149,11 @@ describe("terminal launch command", () => {
     expect(psQuote("it's ‘x’\n$env:A")).toBe("'it''s ''x'' $env:A'");
     expect(launchCommand("codex", "", undefined, false, "hola")).toBe("codex --no-daemon 'hola'");
     expect(launchCommand("claude", "", undefined, false, "hola")).toBe("claude --settings $env:ZINC_CLAUDE_SETTINGS 'hola'");
-    const p = teamPrompt("programador", "", ["Coordinador (Claude Code)", "Programador (Claude Code)"]);
+    const p = teamPrompt("programador", "", ["Coordinador (Claude Code)", "Programador (Claude Code)"], "equipo-prueba");
     expect(p).toContain("PROGRAMADOR");
     expect(p).toContain("Tablero del equipo");
+    expect(p).toContain("equipo-prueba");
+    expect(p).toContain("salida pertinente de tu terminal");
     expect(p).not.toMatch(/[\r\n]/);
   });
 });
