@@ -117,3 +117,7 @@ Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que prod
 
 - Terminales interactivas para todos los roles. Aviso de entregas en el Coordinador y extractos compartidos mediante revisión explícita.
 - Verificado con npm test (92 pruebas), git diff --check y npm run tauri -- build --ci con firma. Pendiente comprobar la coordinación con agentes reales en escritorio.
+
+## 0.7.7
+
+El Coordinador asigna el esfuerzo por ficha. El Organizador conserva su función documental. Pasaron 93 pruebas de Vitest en serie, 11 de Rust y la comprobación de TypeScript. Pendiente el recorrido completo en escritorio con agentes reales.

@@ -47,3 +47,19 @@ export function completedRoles(board: string, teamId: string): string[] {
   const prefix = `- zinc-entrega ${teamId} `;
   return DESTINATIONS.filter((role) => board.split(/\r?\n/).includes(prefix + role));
 }
+
+export type Effort = "low" | "medium" | "high";
+export function teamTasks(board: string, team: string) {
+  const prefix = "- zinc-nivel " + team + " ";
+  const entries: string[] = [];
+  const levels = new Map<string, Effort>();
+  for (const line of board.split(/\r?\n/)) {
+    if (!line.startsWith(prefix) || line.length > 900) continue;
+    const [level, ...parts] = line.slice(prefix.length).split(" ");
+    if (level !== "low" && level !== "medium" && level !== "high") continue;
+    const entry = "- zinc-reparto " + parts.join(" ");
+    const row = parseAssignments(entry)[0];
+    if (row) { entries.push(entry); levels.set(row.id, level); }
+  }
+  return parseAssignments(entries.join("\n")).map(row => ({ ...row, effort: levels.get(row.id)! }));
+}

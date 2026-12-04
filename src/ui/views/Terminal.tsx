@@ -14,7 +14,7 @@ import { reportError, useUi } from "../store";
 import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
-import { BOARD, completedRoles } from "../../core/teamDispatch";
+import { BOARD, completedRoles, teamTasks, type Effort } from "../../core/teamDispatch";
 
 type Tool = "claude" | "codex";
 const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
@@ -93,16 +93,17 @@ const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
  * The command typed into the shell. Model names are user input: only allow CLI-safe characters.
  * `addDir` (the vault, when working in a repo) gives Claude access to it and, with the env set by pty.rs, its CLAUDE.md.
  */
-export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false, prompt?: string): string {
+export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false, prompt?: string, effort?: Effort): string {
   const m = model.trim();
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
   if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
   // Resume opens each CLI's own picker of past conversations (synced ones included).
   // --no-daemon: the npm build of Codex has no "complete local package" for the shared background server and fails to start.
+  if (effort && !["low", "medium", "high"].includes(effort)) throw new Error("Nivel de IA no válido");
   const first = prompt ? ` ${psQuote(prompt)}` : ""; // the opening message of an AI team member
-  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${m ? ` -m ${m}` : ""}${first}`;
+  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${effort ? " -c model_reasoning_effort=" + effort : ""}${m ? ` -m ${m}` : ""}${first}`;
   // The env var (set by pty.rs) points to Zinc's settings: a status line that records the plan limits for Home.
-  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""} --settings $env:ZINC_CLAUDE_SETTINGS${first}`;
+  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}${effort ? " --effort " + effort : ""} --settings $env:ZINC_CLAUDE_SETTINGS${first}`;
 }
 
 /** One PowerShell argument, literal: single quotes (PowerShell also treats curly ones as quotes) are doubled, line breaks flattened. */
@@ -127,15 +128,19 @@ export function teamPrompt(role: RoleId, goal: string, members: string[], teamId
     `Trabajas en un equipo de IAs, cada una en su pestaña de la terminal de Zinc: ${members.join(", ")}.`,
     `Objetivo del equipo: ${goal.trim() || (role === "coordinador" ? "pregúntaselo al usuario" : "lo que el Coordinador reparta")}.`,
     r.brief,
+    role === "coordinador"
+      ? `Elige esfuerzo low para fichas sencillas, medium para habituales o high para complejas. Para cada encargo publica en el tablero una línea como: - zinc-nivel ${teamId} medium {"id":"id-unico","rol":"programador","tarea":"Tareas/Ficha.md"}. Usa un id distinto por encargo y uno de los roles activos programador, revisor u organizador.`
+      : "",
+    "Los encargos con nivel los ejecuta la terminal dedicada al abrir la ficha desde la pestaña del rol. Espera su entrega para evitar duplicar trabajo.",
     "Os coordináis por la nota «Tablero del equipo» de Notas/ (créala si no existe, como subtema del proyecto del objetivo): léela antes de empezar algo, apúntate en lo que coges y no toques lo que otro tiene en curso.",
     `Identificador del equipo: ${teamId}. Inclúyelo en cada mensaje del tablero y atiende solo mensajes de este equipo dirigidos a tu rol. Escribe ahí preguntas y respuestas con remitente, destinatario y ficha.` ,
     role === "coordinador"
-      ? `Tras repartir, consulta el tablero cada 30 segundos mientras haya encargos activos. Lee las entregas. Busca también en Notas/ los archivos que empiezan por Salida ${teamId} y lee los que correspondan a la entrega. Contrasta sus resultados y evidencias con las fichas y archivos modificados. Responde con tu revisión o pide correcciones en el tablero.`
+      ? `Tras repartir, consulta el tablero cada 30 segundos mientras haya encargos activos. Lee las entregas incluidas las líneas zinc-fin. Si su archivo de salida aún no existe, búscalo en la siguiente consulta. Busca también en Notas/ los archivos que empiezan por Salida ${teamId} y lee los que correspondan a la entrega. Contrasta sus resultados y evidencias con las fichas y archivos modificados. Responde con tu revisión o pide correcciones en el tablero.`
       : "Al terminar cada encargo, escribe una entrega dirigida al Coordinador indicando ficha, resultado, archivos, comprobaciones y salida pertinente de tu terminal. Omite secretos y datos privados. Cierra la entrega con una línea literal - zinc-entrega EQUIPO ROL , sustituyendo EQUIPO por el identificador de tu equipo y ROL por tu rol en minúsculas. Escribe la línea solo después de guardar la evidencia. Si esperas una respuesta o un encargo, consulta el tablero cada 30 segundos hasta 20 veces.",
   ].filter(Boolean).join(" ");
 }
 
-interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId }
+interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId; effort?: Effort; assignment?: string }
 
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
 function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
@@ -252,6 +257,7 @@ export default function Terminal({ active }: { active: boolean }) {
     const timer = setInterval(() => void readBoard(), 5000);
     return () => { active = false; clearInterval(timer); };
   }, [hasTeam]);
+  const launched = useRef(new Set<string>());
   const next = useRef(tabs.length + 1);
   const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
   const team = (members: Start[]) => {
@@ -291,13 +297,24 @@ export default function Terminal({ active }: { active: boolean }) {
           Entregas en el tablero: {ROLES.filter((role) => deliveries.includes(role.id)).map((role) => role.name).join(", ")}
         </p>;
       })}
-      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
+      {tabs.filter(t => t.id === cur && t.start && !t.start.assignment).map(t => {
+        const member = t.start!;
+        return teamTasks(board, member.teamId).filter(row => row.rol === member.role && !launched.current.has(member.teamId + "/" + row.id)).map(row =>
+          <Button key={row.id} size="sm" onClick={() => {
+            const key = member.teamId + "/" + row.id;
+            if (launched.current.has(key)) return;
+            launched.current.add(key);
+            team([{ ...member, assignment: row.id, effort: row.effort, label: row.tarea.slice(7, -3),
+              prompt: `Trabaja exclusivamente en la ficha ${JSON.stringify(row.tarea)} como ${row.rol} del equipo ${member.teamId}. Guarda el resultado y la evidencia en la ficha. Finaliza añadiendo al Tablero del equipo una línea literal: - zinc-fin ${member.teamId} ${row.id}` }]);
+          }}>Abrir {row.tarea.slice(7, -3)} · {row.effort} y compartir la salida al terminar</Button>);
+      })}
+      {tabs.map((t) => <TerminalPane delivered={!!t.start?.assignment && board.split(/\r?\n/).includes(`- zinc-fin ${t.start.teamId} ${t.start.assignment}`)} key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
     </div>
   );
 }
 
-function TerminalPane({ active, first, start, onRunning }: { active: boolean; first: boolean; start?: Start; onRunning: (t: Tool | null) => void }) {
+function TerminalPane({ active, first, start, onRunning, delivered }: { delivered: boolean; active: boolean; first: boolean; start?: Start; onRunning: (t: Tool | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -307,7 +324,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
   const [running, setRunning] = useState<Tool | null>(null);
   const [output, setOutput] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
-  function previewOutput() {
+  function terminalOutput() {
     const terminal = term.current;
     if (!terminal) return;
     const buffer = terminal.buffer.active;
@@ -315,7 +332,24 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
     for (let i = Math.max(0, buffer.length - 200); i < buffer.length; i++) {
       lines.push(buffer.getLine(i)?.translateToString(true) ?? "");
     }
-    setOutput((terminal.getSelection() || lines.join("\n")).trim().slice(-16000));
+    return lines.join("\n").trim().slice(-16000);
+  }
+  function previewOutput() {
+    setOutput((term.current?.getSelection() || terminalOutput() || "").slice(-16000));
+  }
+  const [deliveryAttempt, retryDelivery] = useState(0);
+  const [deliveryFailed, setDeliveryFailed] = useState(false);
+  useEffect(() => {
+    if (!delivered || !start?.assignment) return;
+    const snapshot = terminalOutput();
+    if (!snapshot) { setDeliveryFailed(true); return; }
+    const title = `Salida ${start.teamId} ${start.role} ${start.assignment}`;
+    const excerpt = snapshot.split(/\r?\n/).map(line => "    " + line).join("\n");
+    void app.platform.vaultWrite(`Notas/${title}.md`, `# ${title}\n\nFicha: ${start.label}\n\n${excerpt}\n`)
+      .then(() => setDeliveryFailed(false)).catch(error => { setDeliveryFailed(true); reportError(error); });
+  }, [delivered, start, deliveryAttempt]);
+  function retryOutput() {
+    retryDelivery(i => i + 1);
   }
   async function shareOutput() {
     if (!start || !output?.trim() || sharing) return;
@@ -353,7 +387,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
 
   const launch = async (which: Tool = tool, m: string = model, resume = false, prompt?: string) => {
     try {
-      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt);
+      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt, start?.effort);
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
       setRunning(which);
@@ -440,6 +474,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
         </div>
       </div>
       {start && start.role !== "coordinador" && <div className="px-3 py-1 border-b border-line">
+        {deliveryFailed && <Button size="sm" onClick={retryOutput}>Reintentar entrega de salida</Button>}
         <Button size="sm" onClick={previewOutput}>Compartir salida con Coordinador</Button>
       </div>}
       <Modal open={output !== null} onClose={() => { if (!sharing) setOutput(null); }} title="Compartir salida con Coordinador">

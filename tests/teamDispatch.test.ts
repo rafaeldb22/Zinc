@@ -39,3 +39,16 @@ it("shows only completed roles from the current terminal team", async () => {
   const board = ["- zinc-entrega other revisor", "- zinc-entrega current programador", "- zinc-entrega current programador", "- zinc-entrega current revisor extra"].join("\r\n");
   expect(completedRoles(board, "current")).toEqual(["programador"]);
 });
+
+it("limita el nivel por equipo y lo pasa a ambas CLI", async () => {
+  const { teamTasks } = await import("../src/core/teamDispatch");
+  const { launchCommand, teamPrompt } = await import("../src/ui/views/Terminal");
+  const members = ["Coordinador (Codex)", "Organizador (Claude Code)"];
+  expect(teamPrompt("coordinador", "", members, "A")).toContain("Elige esfuerzo");
+  expect(teamPrompt("organizador", "", members, "A")).not.toContain("Elige esfuerzo");
+  const task = JSON.stringify(row);
+  const board = ["- zinc-nivel A high " + task, "- zinc-nivel B low " + task, "- zinc-nivel A invalid " + task].join("\n");
+  expect(teamTasks(board, "A")).toEqual([{ ...row, effort: "high" }]);
+  expect(launchCommand("codex", "", undefined, false, "ficha", "high")).toContain("-c model_reasoning_effort=high");
+  expect(launchCommand("claude", "", undefined, false, "ficha", "low")).toContain("--effort low");
+});

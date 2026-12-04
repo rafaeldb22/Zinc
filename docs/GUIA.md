@@ -199,3 +199,7 @@ Zinc mira en GitHub si hay una versión nueva y se actualiza con un clic. Los ca
 | Ctrl+E | Editar / vista previa. |
 | Ctrl+C / Ctrl+V | Copiar / pegar en la terminal. |
 | Ctrl+Tab / Ctrl+Mayús+Tab | Siguiente / anterior pestaña de terminal. |
+
+## Nivel de IA por tarea
+
+El Coordinador elige low, medium o high para cada ficha. El Organizador se ocupa de los documentos. En la pestaña del rol destinatario, pulsa Abrir junto a la ficha para iniciar su CLI con ese esfuerzo. Al terminar, Zinc guarda hasta 200 líneas (16 000 caracteres) de la terminal en una nota Salida del equipo, que puede sincronizarse con la bóveda. La terminal normal conserva la vista previa para revisar datos privados antes de compartirlos.
