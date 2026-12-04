@@ -121,3 +121,7 @@ Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que prod
 ## 0.7.7
 
 El Coordinador asigna el esfuerzo por ficha. El Organizador conserva su función documental. Pasaron 93 pruebas de Vitest en serie, 11 de Rust y la comprobación de TypeScript. Pendiente el recorrido completo en escritorio con agentes reales.
+
+## 0.7.8 · Equipos con paneles
+
+Solo Codex por defecto. Claude usa Agent Teams y conecta con Codex por MCP en los equipos mixtos. Pasaron 94 pruebas de Vitest y la compilación firmada de Tauri. En Windows se verificaron los paneles de psmux, la llegada de un comando a Codex y la negociación MCP con listado de herramientas. La interfaz se probó en Chrome con IPC simulado. Pendientes las pruebas con encargos reales y las aprobaciones nativas de los trabajadores.

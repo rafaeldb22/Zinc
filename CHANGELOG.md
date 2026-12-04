@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.7.8
+
+Equipo de IA abre una sesión con paneles. Solo Codex es la opción inicial. También puedes elegir un coordinador Claude con Agent Teams y trabajadores Codex vía MCP.
+
 ## 0.7.7
 
 El Coordinador elige low, medium o high para cada ficha. El Organizador se ocupa de los documentos. En la pestaña del rol destinatario, pulsa Abrir junto a la ficha para iniciar su CLI con ese esfuerzo. Al terminar, Zinc guarda hasta 200 líneas (16 000 caracteres) de la terminal en una nota Salida del equipo, que puede sincronizarse con la bóveda. La terminal normal conserva la vista previa para revisar datos privados antes de compartirlos.

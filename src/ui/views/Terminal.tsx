@@ -140,23 +140,52 @@ export function teamPrompt(role: RoleId, goal: string, members: string[], teamId
   ].filter(Boolean).join(" ");
 }
 
-interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId; effort?: Effort; assignment?: string }
+interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId; effort?: Effort; assignment?: string; shared?: boolean; mixed?: boolean; workers?: number }
+
+export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mixed">, which: Tool, m: string, prompt: string): string {
+  const session = "zinc-" + start.teamId;
+  if (!/^zinc-[a-f0-9-]{36}$/.test(session)) throw new Error("Sesión de equipo no válida");
+  const config = start.mixed ? " --mcp-config $env:ZINC_TEAM_MCP" : "";
+  const lead = which === "codex" ? launchCommand("codex", m, undefined, false, prompt) : launchCommand("claude", m).replace(" --settings", " --teammate-mode tmux" + config + " --settings") + " " + psQuote(prompt);
+  const splits = which === "codex" ? Array.from({ length: start.workers ?? 0 }, () => "& $mux split-window -d -t " + session + "; if ($LASTEXITCODE) { throw 'No se pudo dividir el panel' }; & $mux select-layout -t " + session + " tiled; ").join("") : "";
+  const setup = start.mixed
+    ? "$env:ZINC_TEAM_MCP = Join-Path $env:TEMP '" + session + ".json'; [IO.File]::WriteAllText($env:ZINC_TEAM_MCP, " +
+      psQuote(JSON.stringify({ mcpServers: { codex: { command: "powershell.exe", args: ["-NoProfile", "-Command", "npx.cmd --yes --package=@openai/codex@0.115.0 codex mcp-server"] } } })) + "); "
+    : "";
+  return "$mux = (Get-Command tmux.exe -ErrorAction SilentlyContinue).Source; if (!$mux) { $mux = Join-Path $env:LOCALAPPDATA 'Zinc/tools/psmux-3.4.0/tmux.exe' }; " +
+    "if (!(Test-Path $mux)) { throw 'Instala psmux para abrir un equipo con paneles' }; " +
+    "$env:PATH = (Split-Path $mux) + ';' + (Join-Path $env:APPDATA 'npm') + ';' + $env:PATH; $env:CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1'; " + setup +
+    "& $mux new-session -d -s " + session + "; if ($LASTEXITCODE) { throw 'No se pudo abrir la sesión' }; try { " + splits +
+    "& $mux send-keys -t " + session + " -l " + psQuote(lead) + "; if ($LASTEXITCODE) { throw 'No se pudo iniciar el coordinador' }; " +
+    "& $mux send-keys -t " + session + " Enter; & $mux attach-session -t " + session +
+    " } finally { & $mux kill-session -t " + session + (start.mixed ? "; Remove-Item -LiteralPath $env:ZINC_TEAM_MCP -ErrorAction SilentlyContinue" : "") + " }";
+}
 
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
 function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
   const [open, setOpen] = useState(false);
   const [goal, setGoal] = useState("");
+  const [codexOnly, setCodexOnly] = useState(true);
   const [cfg, setCfg] = useState<Record<RoleId, { on: boolean; tool: Tool }>>(() => {
     const base = Object.fromEntries(ROLES.map((r) => [r.id, { on: r.id !== "organizador", tool: r.tool }])) as Record<RoleId, { on: boolean; tool: Tool }>;
     try { return { ...base, ...JSON.parse(pref("zinc.team", "{}")) }; } catch { return base; }
   });
   const save = (c: typeof cfg) => { setCfg(c); setPref("zinc.team", JSON.stringify(c)); };
   const organiser = useData(async () => (await listAutomations(app.db)).find((a) => a.kind === "graph_organize") ?? null, ["automations"]);
-  const chosen = ROLES.filter((r) => cfg[r.id].on);
+  const chosen = ROLES.filter((r) => r.id !== "coordinador" && cfg[r.id].on);
   const launch = () => {
     const teamId = crypto.randomUUID();
-    const names = chosen.map((r) => `${r.name} (${TOOL_LABEL[cfg[r.id].tool]})`);
-    onLaunch(chosen.map((r) => ({ tool: cfg[r.id].tool, model: pref(`zinc.term.model.${cfg[r.id].tool}`, ""), prompt: teamPrompt(r.id, goal, names, teamId), label: r.name, teamId, role: r.id })));
+    const mixed = !codexOnly && chosen.some(r => cfg[r.id].tool === "codex");
+    const roles = chosen.map(r => r.name + " (" + TOOL_LABEL[codexOnly ? "codex" : cfg[r.id].tool] + ")").join(", ");
+    const prompt = [
+      "Eres el coordinador. Antes de crear trabajadores pregunta al usuario qué modelos priorizar: eficientes, normales o exigentes. Espera su respuesta y elige un modelo disponible por encargo según su preferencia.",
+      codexOnly ? "La sesión tmux ya tiene un panel PowerShell por trabajador en el orden de los roles. Descubre sus identificadores con tmux list-panes. Tras conocer la prioridad, inicia un codex interactivo con el modelo elegido en cada panel mediante tmux send-keys -l y Enter por separado. Asigna el rol y la tarea. Usa esos mismos paneles para comunicar cambios inmediatamente. Lee los resultados con capture-pane. Indica a cada trabajador que envíe dudas y entregas al panel del coordinador con send-keys. Consulta al usuario antes de cualquier acción que requiera confirmación y conserva los controles de permisos." :
+      "Crea un Agent Team real con un compañero por rol en un panel tmux. Usa SendMessage para encargos, cambios y entregas. Cada compañero te comunicará sus dudas o decisiones pendientes. Tú preguntas al usuario y transmites su respuesta. Respeta las aprobaciones de las herramientas.",
+      "Roles: " + roles + (mixed ? ". Para los roles Codex, el compañero del panel delega mediante MCP codex y continúa el mismo hilo con codex-reply." : ""),
+      goal.trim() ? "Objetivo: " + goal.trim() : "Pregunta también el objetivo al usuario.",
+    ].join(" ");
+    const tool = codexOnly ? "codex" : "claude";
+    onLaunch([{ tool, model: pref("zinc.term.model." + tool, ""), prompt, label: "Equipo de IA", teamId, role: "coordinador", shared: true, mixed, workers: chosen.length }]);
     setOpen(false);
   };
   const org = organiser.data;
@@ -165,17 +194,19 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
       <Button size="sm" variant={open ? "primary" : "ghost"} icon={Users} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} className="h-6">Equipo de IA</Button>
       <Modal open={open} onClose={() => setOpen(false)} title="Equipo de IA">
         <div className="flex flex-col gap-2.5">
+          <Segmented value={codexOnly ? "codex" : "claude"} onChange={v => setCodexOnly(v === "codex")} options={[{ value: "codex", label: "Solo Codex" }, { value: "claude", label: "Coordina Claude" }]} />
+          <p className="text-xs text-muted">El coordinador abre una sesión con paneles y te pregunta qué modelos priorizar. Elige los trabajadores.</p>
           <TextArea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="¿En qué tiene que trabajar el equipo? (opcional: si lo dejas vacío, el Coordinador te lo pregunta)" aria-label="Objetivo del equipo" className="text-xs" />
           <div className="flex flex-col gap-1">
-            {ROLES.map((r, i) => (
+            {ROLES.filter(r => r.id !== "coordinador").map((r, i) => (
               <div key={r.id} style={{ animationDelay: `${i * 30}ms` }} className={cx("z-fade flex items-center gap-2 rounded-[4px] px-1.5 py-1 transition-colors", cfg[r.id].on ? "bg-accent/10" : "opacity-70")}>
                 <input type="checkbox" className="accent-[var(--z-accent)]" checked={cfg[r.id].on} aria-label={r.name} onChange={(e) => save({ ...cfg, [r.id]: { ...cfg[r.id], on: e.target.checked } })} />
                 <span className="flex-1 min-w-0"><span className="block text-xs font-medium text-fg">{r.name}</span><span className="block text-[11px] text-faint truncate">{r.desc}</span></span>
-                <Segmented value={cfg[r.id].tool} onChange={(t) => save({ ...cfg, [r.id]: { ...cfg[r.id], tool: t } })} options={[{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }]} />
+                {codexOnly ? <span className="text-xs text-muted">Codex</span> : <Segmented value={cfg[r.id].tool} onChange={(t) => save({ ...cfg, [r.id]: { ...cfg[r.id], tool: t } })} options={[{ value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }]} />}
               </div>
             ))}
           </div>
-          <Button size="sm" variant="primary" icon={Play} disabled={!chosen.length} onClick={launch}>Lanzar equipo ({chosen.length} {chosen.length === 1 ? "pestaña" : "pestañas"})</Button>
+          <Button size="sm" variant="primary" icon={Play} disabled={!chosen.length} onClick={launch}>Abrir terminal de equipo</Button>
           <div className="border-t border-line pt-2 text-xs">
             <Toggle checked={!!org?.enabled && !!org.allow_ai} disabled={!org}
               onChange={(v) => { if (org) void updateAutomation(app.db, org.id, v ? { enabled: true, allowAi: true } : { enabled: false }).catch(reportError); }}
@@ -241,7 +272,7 @@ export default function Terminal({ active }: { active: boolean }) {
   const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
   const [cur, setCur] = useState(1);
   const [board, setBoard] = useState("");
-  const hasTeam = tabs.some((tab) => tab.start);
+  const hasTeam = tabs.some((tab) => tab.start && !tab.start.shared);
   useEffect(() => {
     if (!hasTeam) return;
     let active = true;
@@ -387,7 +418,10 @@ function TerminalPane({ active, first, start, onRunning, delivered }: { delivere
 
   const launch = async (which: Tool = tool, m: string = model, resume = false, prompt?: string) => {
     try {
-      const cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt, start?.effort);
+      let cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt, start?.effort);
+      if (start?.shared && prompt) {
+        cmd = sharedTeamCommand(start, which, m, prompt);
+      }
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
       setRunning(which);

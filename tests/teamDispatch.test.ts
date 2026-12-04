@@ -52,3 +52,13 @@ it("limita el nivel por equipo y lo pasa a ambas CLI", async () => {
   expect(launchCommand("codex", "", undefined, false, "ficha", "high")).toContain("-c model_reasoning_effort=high");
   expect(launchCommand("claude", "", undefined, false, "ficha", "low")).toContain("--effort low");
 });
+
+it("abre dos paneles de trabajo y conecta MCP solo para equipos mixtos", async () => {
+  const { sharedTeamCommand } = await import("../src/ui/views/Terminal");
+  const team = { teamId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", workers: 2 };
+  const solo = sharedTeamCommand(team, "codex", "", "Objetivo");
+  expect(solo.match(/split-window/g)).toHaveLength(2);
+  expect(solo).toContain("codex --no-daemon");
+  expect(solo).not.toContain("--mcp-config");
+  expect(sharedTeamCommand({ ...team, mixed: true }, "claude", "", "Objetivo")).toContain("codex mcp-server");
+});

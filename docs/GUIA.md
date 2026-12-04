@@ -203,3 +203,7 @@ Zinc mira en GitHub si hay una versión nueva y se actualiza con un clic. Los ca
 ## Nivel de IA por tarea
 
 El Coordinador elige low, medium o high para cada ficha. El Organizador se ocupa de los documentos. En la pestaña del rol destinatario, pulsa Abrir junto a la ficha para iniciar su CLI con ese esfuerzo. Al terminar, Zinc guarda hasta 200 líneas (16 000 caracteres) de la terminal en una nota Salida del equipo, que puede sincronizarse con la bóveda. La terminal normal conserva la vista previa para revisar datos privados antes de compartirlos.
+
+## Terminal compartida del equipo
+
+En Terminal → Equipo de IA selecciona los trabajadores y abre la sesión. Solo Codex funciona sin cuota de Claude. El coordinador pregunta qué modelos priorizar (eficientes, normales o exigentes) antes de asignar el trabajo. Para combinar proveedores, elige Coordina Claude. Se requiere psmux con tmux.exe en PATH o la distribución portátil en %LOCALAPPDATA%/Zinc/tools/psmux-3.4.0, y los CLI de los proveedores elegidos. El primer uso de MCP descarga mediante npm la versión compatible de Codex.
