@@ -16,6 +16,7 @@ import { getSetting } from "../core/services/settings";
 import { availableProviders, loadAiConfig, runAI, type RunOptions } from "./client";
 import { formatSources, needsLocal, privacyAllows, queryVector, retrieve, type Source } from "./rag";
 import { messagesOf } from "./conversations";
+import type { StepEvent } from "./steps";
 import type { AiTask, ChatMessage, ProviderId } from "./types";
 
 export const SYSTEM_PROMPT = `Eres el asistente personal integrado en Zinc, el sistema operativo personal y segundo cerebro de su propietario. Responde en español, con precisión y de forma concisa, usando Markdown.
@@ -229,9 +230,11 @@ export interface AskOptions {
   prefer?: RunOptions["prefer"];
   onDelta?: (t: string) => void;
   confirm?: RunOptions["confirm"];
+  /** Fired when a tool starts, ends or fails (drives the step cards). */
+  onStep?: (e: StepEvent) => void;
 }
 
-let proposalSeq = 0;
+let proposalSeq = 0, stepSeq = 0;
 
 export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<AssistantTurn> {
   const past = o.conversationId
@@ -282,13 +285,18 @@ export async function ask(db: Db, platform: Platform, o: AskOptions): Promise<As
     if (!calls.length) break;
     const results: string[] = [];
     for (const c of calls) {
+      const id = `s${++stepSeq}`, t0 = Date.now();
+      const emit = (state: StepEvent["state"], result?: string) => o.onStep?.({ id, tool: c.tool, args: c.args, state, result, ms: state === "running" ? undefined : Date.now() - t0 });
       const err = validateTool(c.tool, c.args);
-      if (err) { results.push(`${c.tool}: argumentos inválidos (${err})`); continue; }
+      if (err) { results.push(`${c.tool}: argumentos inválidos (${err})`); emit("error", `Argumentos inválidos (${err})`); continue; }
+      emit("running");
       if (WRITE_TOOLS.has(c.tool)) {
         proposals.push({ id: `p${++proposalSeq}`, tool: c.tool, args: c.args, preview: previewOf(c.tool, c.args) });
         results.push(`${c.tool}: propuesta registrada; el usuario decidirá si la confirma.`);
+        emit("done", "propuesta");
       } else if (READ_TOOLS.has(c.tool)) {
-        results.push(`${c.tool}: ${await runReadTool(db, c.tool, c.args, externalSafe)}`);
+        try { const out = await runReadTool(db, c.tool, c.args, externalSafe); results.push(`${c.tool}: ${out}`); emit("done", out); }
+        catch (e) { results.push(`${c.tool}: error`); emit("error", e instanceof Error ? e.message : String(e)); }
       }
     }
     messages.push({ role: "assistant", content: r.text }, { role: "user", content: `<resultado_herramienta>\n${results.join("\n\n")}\n</resultado_herramienta>\nContinúa.` });

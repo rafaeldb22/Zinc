@@ -13,21 +13,29 @@ import { useData } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
 import { Badge, Button, confirmDialog, cx, Empty, IconButton, Markdown, Select, Split, TextArea, relTime } from "../kit";
 import { openOrCreateByTitle } from "./Notes";
+import { OrbStage } from "../Orb";
+import { OrbLinks } from "../OrbLinks";
+import { StepCards } from "../StepCards";
+import { Reveal } from "../Reveal";
+import { foldSteps, orbState, ringOf, type StepCard } from "../../ai/steps";
 
-interface UiMessage { role: "user" | "assistant"; content: string; restricted?: boolean; sources?: { docId: string; title: string }[]; provider?: string | null; model?: string | null; proposals?: (Proposal & { state?: "applied" | "discarded" })[]; notices?: string[]; costUsd?: number; streaming?: boolean }
+interface UiMessage { role: "user" | "assistant"; content: string; restricted?: boolean; sources?: { docId: string; title: string }[]; provider?: string | null; model?: string | null; steps?: StepCard[]; proposals?: (Proposal & { state?: "applied" | "discarded" })[]; notices?: string[]; costUsd?: number; streaming?: boolean; reveal?: boolean }
 
 const TOOL_LABEL: Record<string, string> = { propose_task: "Crear tarea", propose_event: "Crear evento", draft_note: "Crear nota", propose_project_update: "Actualizar proyecto", suggest_connection: "Relacionar", remember: "Guardar en memoria" };
 
 export default function Assistant() {
   const { route } = useUi();
   const [conv, setConv] = useState<string | null>(null);
+  // Remount the chat only when the user picks another conversation, not when the open one gets its id.
+  const [chatKey, setChatKey] = useState(0);
+  const pick = (id: string | null) => { setConv(id); setChatKey((k) => k + 1); };
   const [renaming, setRenaming] = useState<string | null>(null);
   const convs = useData(() => listConversations(app.db), ["conversations"]);
-  useEffect(() => { if (route.id) setConv(route.id); }, [route.id]);
+  useEffect(() => { if (route.id) pick(route.id); }, [route.id]);
   return (
     <Split id="assistant" initial={230} left={
       <div className="h-full flex flex-col bg-sidebar">
-        <div className="p-2 border-b border-line"><Button className="w-full justify-center" icon={Plus} onClick={() => setConv(null)}>Nueva conversación</Button></div>
+        <div className="p-2 border-b border-line"><Button className="w-full justify-center" icon={Plus} onClick={() => pick(null)}>Nueva conversación</Button></div>
         <ul className="flex-1 overflow-auto p-1">
           {convs.data?.map((c) => (
             <li key={c.id} className="group flex items-center">
@@ -35,17 +43,17 @@ export default function Assistant() {
                 <form className="flex-1 p-1" onSubmit={(e) => { e.preventDefault(); const t = new FormData(e.currentTarget).get("t"); void renameConversation(app.db, c.id, String(t)).then(() => setRenaming(null)).catch(reportError); }}>
                   <input name="t" autoFocus defaultValue={c.title} onBlur={() => setRenaming(null)} aria-label="Título" className="w-full h-7 rounded-z border border-accent bg-surface px-2 text-[13px] outline-none" />
                 </form>
-              ) : <button type="button" onClick={() => setConv(c.id)} className={cx("flex-1 min-w-0 text-left px-2 py-1.5 rounded-z", conv === c.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface/60")}>
+              ) : <button type="button" onClick={() => pick(c.id)} className={cx("flex-1 min-w-0 text-left px-2 py-1.5 rounded-z", conv === c.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface/60")}>
                 <div className="truncate text-[13px]">{c.title}</div><div className="text-[11px] text-faint">{relTime(c.updated_at)}{c.model ? ` · ${c.model}` : ""}</div>
               </button>}
               <IconButton icon={Pencil} label="Renombrar" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={() => setRenaming(c.id)} />
-              <IconButton icon={Trash2} label="Eliminar conversación" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={async () => { if (await confirmDialog(`¿Eliminar «${c.title}»?`, { confirmText: "Eliminar" })) { await deleteConversation(app.db, c.id).catch(reportError); if (conv === c.id) setConv(null); } }} />
+              <IconButton icon={Trash2} label="Eliminar conversación" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={async () => { if (await confirmDialog(`¿Eliminar «${c.title}»?`, { confirmText: "Eliminar" })) { await deleteConversation(app.db, c.id).catch(reportError); if (conv === c.id) pick(null); } }} />
             </li>
           ))}
           {!convs.data?.length && <li className="p-3 text-xs text-faint">Aún no hay conversaciones.</li>}
         </ul>
       </div>
-    } right={<Chat key={conv ?? "new"} convId={conv} onCreated={setConv} initial={route.arg} />} />
+    } right={<Chat key={chatKey} convId={conv} onCreated={setConv} initial={route.arg} />} />
   );
 }
 
@@ -56,7 +64,15 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState("");
   const [projectId, setProjectId] = useState("");
+  const orb = orbState({ busy });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The ring tool of the last step lights up for a moment: tool calls are often faster than a blink.
+  const [lit, setLit] = useState<string | null>(null);
+  const litTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(litTimer.current), []);
   const idRef = useRef(convId);
+  const createdRef = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const projects = useData(() => listProjects(app.db), ["projects"]);
   const models = useData(async () => {
@@ -66,7 +82,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   }, ["settings"]);
 
   useEffect(() => {
-    if (!convId) return;
+    if (!convId || convId === createdRef.current) return; // a conversation created by this chat is already on screen
     messagesOf(app.db, convId).then((rows) => setMsgs(rows.map((r) => ({ role: r.role, content: r.content, restricted: !!r.restricted, provider: r.provider, model: r.model, sources: r.sources ? JSON.parse(r.sources) : undefined }))), reportError);
   }, [convId]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs]);
@@ -75,21 +91,22 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
     const q = input.trim();
     if (!q || busy) return;
     setInput(""); setBusy(true);
-    setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", streaming: true }]);
+    setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", streaming: true, reveal: true }]);
     try {
       let id = idRef.current;
-      if (!id) { id = await createConversation(app.db, q.slice(0, 60), projectId || null); idRef.current = id; onCreated(id); }
+      if (!id) { id = await createConversation(app.db, q.slice(0, 60), projectId || null); idRef.current = createdRef.current = id; onCreated(id); }
       const [p, m] = model ? model.split("|") : [];
       const turn = await ask(app.db, app.platform, {
         history: [], conversationId: id, question: q, projectId: projectId || undefined,
         prefer: p && m ? { provider: p as ProviderId, model: m } : undefined,
+        onStep: (e) => { if (e.state === "running") { setLit(ringOf(e.tool)); clearTimeout(litTimer.current); litTimer.current = setTimeout(() => setLit(null), 1600); } setMsgs((all) => { const c = [...all]; const last = c.at(-1)!; c[c.length - 1] = { ...last, steps: foldSteps(last.steps ?? [], e) }; return c; }); },
         onDelta: (t) => { setMsgs((all) => { const c = [...all]; const last = c.at(-1)!; c[c.length - 1] = { ...last, content: last.content + t }; return c; }); },
         confirm: ({ provider, model: mm, usd }) => confirmDialog(`Esta consulta usará ${PROVIDER_NAME[provider]} (${mm}), un servicio de pago.`, { confirmText: `Continuar (~${usd.toFixed(4)} USD)`, danger: false, detail: "Puedes cambiar el umbral de confirmación y los límites en Configuración → Presupuestos." }),
       });
       // Saved after ask(): ask() reads prior history (with restricted flags) from the database.
       await addMessage(app.db, id, { role: "user", content: q });
       await addMessage(app.db, id, { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources, provider: turn.provider, model: turn.model });
-      setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd }]);
+      setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, steps: all.at(-1)?.steps, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd, reveal: true }]);
     } catch (e) {
       if (idRef.current) await addMessage(app.db, idRef.current, { role: "user", content: q }).catch(() => {});
       setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: `**No se pudo completar la consulta.** ${e instanceof Error ? e.message : String(e)}`, notices: [] }]);
@@ -104,8 +121,9 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="flex-1 min-h-0 overflow-auto">
+    <div ref={rootRef} className="relative flex flex-col h-full min-h-0">
+      <OrbStage state={orb} lit={lit} onTap={() => inputRef.current?.focus()} />
+      <div data-scroll className="flex-1 min-h-0 overflow-auto">
         {!msgs.length ? (
           <div className="h-full grid place-items-center">
             <Empty icon={Bot} title="Pregunta sobre tus notas, tareas, calendario o proyectos">
@@ -120,12 +138,13 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
                   <div className="max-w-[85%] rounded-z bg-surface-2 px-3 py-2 whitespace-pre-wrap">{m.content}</div>
                 ) : (
                   <div className="space-y-2">
-                    {m.content ? <Markdown text={m.content} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} /> : m.streaming && <span className="text-muted text-xs animate-pulse">Pensando…</span>}
+                    <StepCards steps={m.steps ?? []} linked={i === msgs.length - 1} />
+                    {m.content ? (m.reveal ? <Reveal text={m.content} live={!!m.streaming} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} /> : <Markdown text={m.content} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} />) : m.streaming && <span className="text-muted text-xs animate-pulse">Pensando…</span>}
                     {!!m.notices?.length && m.notices.map((n, j) => <p key={j} className="text-[11px] text-warn flex items-center gap-1"><AlertTriangle size={11} aria-hidden />{n}</p>)}
                     {!!m.proposals?.length && (
                       <div className="space-y-1.5">
                         {m.proposals.map((p) => (
-                          <div key={p.id} className="flex items-center gap-2 rounded-z border border-accent/40 bg-surface px-3 py-2 text-xs">
+                          <div key={p.id} className="z-card flex items-center gap-2 px-3 py-2 text-xs">
                             <Badge tone="accent">{TOOL_LABEL[p.tool] ?? p.tool}</Badge>
                             <span className="flex-1 min-w-0 truncate" title={p.preview}>{p.preview}</span>
                             {p.state === "applied" ? <Badge tone="ok">Aplicado</Badge> : p.state === "discarded" ? <Badge>Descartado</Badge> : (<>
@@ -160,7 +179,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
       </div>
       <div className="border-t border-line p-3">
         <div className="max-w-3xl mx-auto">
-          <TextArea rows={3} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Escribe tu pregunta… (Intro para enviar, Mayús+Intro para nueva línea)" aria-label="Mensaje"
+          <TextArea ref={inputRef} rows={3} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Escribe tu pregunta… (Intro para enviar, Mayús+Intro para nueva línea)" aria-label="Mensaje"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} className="resize-none" />
           <div className="flex items-center gap-2 mt-2">
             <Select value={model} onChange={(e) => setModel(e.target.value)} className="w-64" aria-label="Modelo">
@@ -176,6 +195,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
           </div>
         </div>
       </div>
+      <OrbLinks root={rootRef} watch={msgs} />
     </div>
   );
 }

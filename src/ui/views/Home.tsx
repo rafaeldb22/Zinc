@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle } from "lucide-react";
+import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle, CalendarDays, SquareCheck, Sparkles, FolderKanban, Target, FileText, Inbox, Share2, Clock, Gauge, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadLayout, saveLayout, normalizeLayout, type WidgetSlot } from "../../core/services/dashboards";
 import { listTasks, updateTask } from "../../core/services/tasks";
@@ -16,6 +16,8 @@ import { Button, cx, IconButton, Markdown, fmtDate, relTime } from "../kit";
 import { draggable } from "../dnd";
 
 interface WidgetDef { id: string; title: string; size: 1 | 2; visible?: boolean; render: () => ReactNode }
+
+const WIDGET_ICON: Record<string, LucideIcon> = { agenda: CalendarDays, today: SquareCheck, overdue: AlertTriangle, summary: Sparkles, attention: FolderKanban, goals: Target, recent: FileText, inbox: Inbox, suggestions: Share2, pending: Clock, tokens: Gauge };
 
 const WIDGETS: WidgetDef[] = [
   { id: "agenda", title: "Agenda de hoy", size: 1, render: () => <Agenda /> },
@@ -50,19 +52,19 @@ export default function Home() {
       <div className="max-w-6xl mx-auto p-5">
         <div className="flex items-end mb-4">
           <div>
-            <h1 className="text-[18px] font-semibold">{greeting}</h1>
-            <p className="text-xs text-muted capitalize">{new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}</p>
+            <h1 className="text-[clamp(22px,3vw,30px)] leading-tight font-light tracking-tight">{greeting}<span className="text-muted capitalize">{" · "}{new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}</span></h1>
           </div>
           <Button size="sm" variant={edit ? "primary" : "ghost"} icon={edit ? Check : LayoutGrid} className="ml-auto" onClick={() => setEdit(!edit)}>{edit ? "Listo" : "Personalizar"}</Button>
         </div>
         <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
-          {layout.filter((w) => edit || w.visible).map((w) => {
-            const def = WIDGETS.find((d) => d.id === w.id)!;
+          {layout.filter((w) => edit || w.visible).map((w, n) => {
+            const def = WIDGETS.find((d) => d.id === w.id)!, WIcon = WIDGET_ICON[w.id];
             return (
-              <section key={w.id} data-drop={edit ? `w:${w.id}` : undefined}
-                className={cx("rounded-z border border-line bg-surface min-h-[140px] flex flex-col", w.size === 2 && "col-span-2", edit && !w.visible && "opacity-50")}>
-                <header className="flex items-center gap-1 h-9 px-3 border-b border-line" {...(edit ? draggable({ type: "widget", id: w.id }, def.title, (z) => z.startsWith("w:") && move(w.id, z.slice(2))) : {})}>
+              <section key={w.id} style={{ "--i": Math.min(n, 8) } as React.CSSProperties} data-drop={edit ? `w:${w.id}` : undefined}
+                className={cx("z-card z-enter min-h-[140px] flex flex-col", w.size === 2 && "col-span-2", edit && !w.visible && "opacity-50")}>
+                <header className="flex items-center gap-2 h-11 px-3 border-b border-line" {...(edit ? draggable({ type: "widget", id: w.id }, def.title, (z) => z.startsWith("w:") && move(w.id, z.slice(2))) : {})}>
                   {edit && <GripVertical size={13} className="text-faint cursor-grab" aria-hidden />}
+                  {WIcon && <span className="z-circle" aria-hidden><WIcon size={13} strokeWidth={1.75} /></span>}
                   <h2 className="text-xs font-semibold text-muted">{def.title}</h2>
                   {edit && (
                     <span className="ml-auto flex">
@@ -83,7 +85,7 @@ export default function Home() {
 }
 
 const Line = ({ children, onClick, right }: { children: ReactNode; onClick?: () => void; right?: ReactNode }) => (
-  <div className="flex items-center gap-2 py-1 text-[13px]"><button type="button" onClick={onClick} className="flex-1 min-w-0 truncate text-left hover:text-accent">{children}</button>{right && <span className="text-[11px] text-faint shrink-0">{right}</span>}</div>
+  <div className="flex items-center gap-2 py-1 text-[13px]"><button type="button" onClick={onClick} className="flex-1 min-w-0 truncate text-left hover:text-accent">{children}</button>{right && <span className="z-num text-[11px] text-faint shrink-0">{right}</span>}</div>
 );
 const None = ({ children }: { children: ReactNode }) => <p className="text-xs text-faint">{children}</p>;
 
@@ -137,7 +139,7 @@ function GoalsW() {
   if (!g.data?.length) return <None>Sin objetivos activos.</None>;
   return <>{g.data.map(({ g: x, p }) => (
     <button key={x.id} type="button" onClick={() => openRef(`goal:${x.id}`)} className="block w-full text-left py-1 hover:text-accent">
-      <div className="flex text-[13px]"><span className="truncate flex-1">{x.title}</span><span className="text-[11px] text-faint">{p === null ? "—" : `${Math.round(p * 100)} %`}</span></div>
+      <div className="flex text-[13px]"><span className="truncate flex-1">{x.title}</span><span className="z-num text-[11px] text-faint">{p === null ? "—" : `${Math.round(p * 100)} %`}</span></div>
       {p !== null && <div className="h-1 mt-1 rounded bg-surface-2 overflow-hidden"><div className="h-full bg-accent" style={{ width: `${p * 100}%` }} /></div>}
     </button>
   ))}</>;
@@ -191,7 +193,7 @@ function LimitsW() {
     const live = w && w.resets > Date.now() / 1000;
     return (
       <div className="flex-1 min-w-0" title={live ? `Se reinicia ${new Date(w.resets * 1000).toLocaleString("es-ES", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : undefined}>
-        <div className="flex justify-between text-[11px] text-faint"><span>{label}</span><span className={cx(used >= 90 && "text-danger", used >= 70 && used < 90 && "text-warn")}>{w ? `${used}%` : "—"}</span></div>
+        <div className="flex justify-between text-[11px] text-faint"><span>{label}</span><span className={cx("z-num", used >= 90 && "text-danger", used >= 70 && used < 90 && "text-warn")}>{w ? `${used}%` : "—"}</span></div>
         <div className="mt-0.5 h-1.5 rounded-full bg-surface-2"><div className={cx("h-full rounded-full transition-all duration-500", used >= 90 ? "bg-danger" : used >= 70 ? "bg-warn" : "bg-accent")} style={{ width: `${used}%` }} /></div>
       </div>
     );
@@ -217,7 +219,7 @@ function TokensW() {
   const max = Math.max(...r.data.map((x) => x.tin + x.tout), 1);
   return <>{r.data.map((x) => (
     <div key={x.provider} className="py-1 text-[13px]">
-      <div className="flex justify-between"><span>{PROVIDER_NAME[x.provider as ProviderId] ?? x.provider}</span><span className="text-[11px] text-faint">{fmtTokens(x.tin)} entrada · {fmtTokens(x.tout)} salida</span></div>
+      <div className="flex justify-between"><span>{PROVIDER_NAME[x.provider as ProviderId] ?? x.provider}</span><span className="z-num text-[11px] text-faint">{fmtTokens(x.tin)} entrada · {fmtTokens(x.tout)} salida</span></div>
       <div className="mt-1 h-1.5 rounded-full bg-surface-2"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${((x.tin + x.tout) / max) * 100}%` }} /></div>
     </div>
   ))}<p className="mt-2 text-[11px] text-faint">Tokens de las IAs internas de Zinc en los últimos 30 días.</p></>;

@@ -166,3 +166,25 @@ input, textarea, select { font: inherit; color: inherit; }
     radial-gradient(circle, color-mix(in srgb, var(--z-fg) 7%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px,
     var(--z-graph-bg);
 }
+
+/* Assistant stage: tools in a circle around the orb; the one in use lights up yellow. */
+.z-ring-node { position: absolute; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--z-border); background: color-mix(in srgb, var(--z-surface) 70%, transparent); color: var(--z-muted); transition: color .2s, border-color .2s, background .2s, box-shadow .2s; }
+.z-ring-node[data-lit] { color: #1a1400; background: #facc15; border-color: #facc15; box-shadow: 0 0 14px #facc1599; }
+@media (prefers-reduced-motion: no-preference) {
+  .z-step { animation: z-slide-up .25s ease-out calc(var(--i, 0) * 90ms) both; }
+  .z-link { stroke-dasharray: 1; animation: z-link-draw .5s ease-out both; }
+}
+@keyframes z-link-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.z-link { fill: none; stroke: var(--z-border-control); stroke-width: 1; opacity: .55; }
+.z-link[data-run] { stroke: #facc15; opacity: .9; }
+.z-step { position: relative; }
+
+/* Astrocortex-style surfaces: translucent cards with a faint hairline, icons in a circle, monospaced figures. */
+.z-card { border: 1px solid var(--z-border); border-radius: 14px; background: color-mix(in srgb, var(--z-surface) 60%, transparent); }
+.z-circle { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--z-border); color: var(--z-accent); }
+.z-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* Cards enter one after another when a view opens; reduced motion shows them at once. */
+@media (prefers-reduced-motion: no-preference) {
+  .z-enter { animation: z-slide-up .3s var(--z-ease) calc(var(--i, 0) * 50ms) both; }
+}

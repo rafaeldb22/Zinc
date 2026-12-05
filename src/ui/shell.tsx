@@ -50,7 +50,7 @@ export function Sidebar() {
                   active ? "text-bg bg-fg" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
                 <n.icon size={16} strokeWidth={1.75} aria-hidden />
                 {!c && <span className="truncate">{n.label}</span>}
-                {!c && n.view === "inbox" && !!inbox.data && <span className={cx("ml-auto text-[11px]", active ? "text-bg" : "text-accent")}>{inbox.data}</span>}
+                {!c && n.view === "inbox" && !!inbox.data && <span className={cx("z-num ml-auto text-[11px]", active ? "text-bg" : "text-accent")}>{inbox.data}</span>}
               </button>
             </div>
           );
