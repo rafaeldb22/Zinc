@@ -27,11 +27,13 @@ const views: Record<Exclude<View, "terminal">, React.LazyExoticComponent<React.C
   settings: lazy(() => import("./views/Settings")),
 };
 const Onboarding = lazy(() => import("./views/Onboarding"));
+let booting: ReturnType<typeof boot> | null = null;
 
 export function App() {
   const [state, setState] = useState<"loading" | "ready" | "onboarding" | { error: string }>("loading");
   const view = useUi((s) => s.route.view);
-  const start = () => boot().then((r) => setState(r.firstRun ? "onboarding" : "ready"), (e) => setState({ error: e instanceof Error ? e.message : String(e) }));
+  // One boot at a time: StrictMode runs effects twice in dev; a failed boot is cleared so «Reintentar» runs it again.
+  const start = () => (booting ??= boot().catch((e: unknown) => { booting = null; throw e; })).then((r) => setState(r.firstRun ? "onboarding" : "ready"), (e) => setState({ error: e instanceof Error ? e.message : String(e) }));
   useEffect(() => { void start(); }, []);
   useEffect(() => {
     if (state !== "ready") return;

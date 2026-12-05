@@ -31,6 +31,10 @@ impl Paths {
     pub fn vault(&self) -> PathBuf {
         self.data_dir.join("vault")
     }
+    /// Snapshots exchanged between this user's computers (Syncthing folder `zinc-state`).
+    pub fn sync(&self) -> PathBuf {
+        self.data_dir.join("sync")
+    }
 }
 
 /// Reads `config.json` (only `dataDir` today) and falls back to the OS app-data folder.
@@ -51,6 +55,9 @@ pub fn resolve(app: &AppHandle) -> Result<Paths, String> {
     fs::create_dir_all(data_dir.join("files")).map_err(|e| e.to_string())?;
     fs::create_dir_all(data_dir.join("backups")).map_err(|e| e.to_string())?;
     fs::create_dir_all(data_dir.join("vault")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(data_dir.join("sync")).map_err(|e| e.to_string())?;
+    // Half-written snapshots (`*.tmp`) must never be sent to the other computer.
+    let _ = fs::write(data_dir.join("sync").join(".stignore"), "*.tmp\n");
     Ok(Paths { data_dir, config_file })
 }
 
@@ -469,28 +476,111 @@ pub fn backup_restore(db: State<Db>, paths: State<Paths>, access: State<Access>,
     }
     let src = PathBuf::from(&path);
     access.check(&src)?;
-    let check = verify(&src)?;
-    if check["ok"] != serde_json::Value::Bool(true) {
-        return Err(format!("la copia no supera la verificación de integridad: {}", check["result"]));
+    replace_db(&db, &paths.db(), &paths.backups().join(format!("pre-restore-{label}.db")), &src, None)?;
+    if let Some(parent) = src.parent() {
+        copy_missing(&parent.join("files"), &paths.files())?;
     }
-    let safety = paths.backups().join(format!("pre-restore-{label}.db"));
+    Ok(())
+}
+
+/// Copies `src` next to the DB first and checks that copy (integrity and, if given, its sha256), so a failed
+/// copy or a source rewritten meanwhile (Syncthing) never touches zinc.db. Then saves the open DB to
+/// `safety` and swaps the files with a rename.
+fn replace_db(db: &Db, dbp: &Path, safety: &Path, src: &Path, sha256: Option<&str>) -> Result<(), String> {
+    let incoming = dbp.with_extension("db.incoming");
+    let checked = (|| {
+        fs::copy(src, &incoming).map_err(|e| e.to_string())?;
+        let check = verify(&incoming)?;
+        if check["ok"] != serde_json::Value::Bool(true) {
+            return Err(format!("la copia no supera la verificación de integridad: {}", check["result"]));
+        }
+        if sha256.is_some_and(|s| check["sha256"].as_str() != Some(s)) {
+            return Err("la copia del otro equipo aún no ha llegado entera; vuelve a intentarlo en un momento".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(e) = checked {
+        let _ = fs::remove_file(&incoming);
+        return Err(e);
+    }
     let safety_str = safety.to_string_lossy().into_owned();
     let mut guard = db.0.lock().map_err(|_| "base de datos bloqueada")?;
     if let Some(c) = guard.as_ref() {
         c.execute("VACUUM INTO ?1", [&safety_str]).map_err(|e| e.to_string())?;
     }
     *guard = None; // closes the connection so the file can be replaced
-    let dbp = paths.db();
     for suffix in ["-wal", "-shm"] {
         let _ = fs::remove_file(PathBuf::from(format!("{}{}", dbp.display(), suffix)));
     }
-    let copy_result = fs::copy(&src, &dbp);
-    *guard = Some(db::open(&dbp)?);
-    copy_result.map_err(|e| e.to_string())?;
-    if let Some(parent) = src.parent() {
-        copy_missing(&parent.join("files"), &paths.files())?;
+    let renamed = fs::rename(&incoming, dbp);
+    *guard = Some(db::open(dbp)?); // the new DB, or the old one if the rename failed
+    renamed.map_err(|e| e.to_string())
+}
+
+// ---------- sync between this user's computers (snapshots in `sync/`, shared by Syncthing) ----------
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    sha256: String,
+    size: u64,
+}
+
+/// Writes `<dir>/<name>.db` with `VACUUM INTO` a temporary file and a rename, so Syncthing
+/// (which ignores `*.tmp`) never sends a half-written snapshot.
+fn export_snapshot(db: &Db, dir: &Path, name: &str) -> Result<Snapshot, String> {
+    if !valid_label(name) {
+        return Err("nombre de equipo inválido".into());
     }
-    Ok(())
+    let tmp = dir.join(format!("{name}.db.tmp"));
+    let _ = fs::remove_file(&tmp);
+    let tmp_str = tmp.to_string_lossy().into_owned();
+    db::with(db, |c| c.execute("VACUUM INTO ?1", [&tmp_str]).map(|_| ()).map_err(|e| e.to_string()))?;
+    let snap = Snapshot { sha256: sha256_file(&tmp)?, size: fs::metadata(&tmp).map_err(|e| e.to_string())?.len() };
+    fs::rename(&tmp, dir.join(format!("{name}.db"))).map_err(|e| e.to_string())?;
+    Ok(snap)
+}
+
+/// Folders Syncthing shares besides the vault: the snapshots and the content-addressed library.
+#[tauri::command]
+pub fn state_dirs(paths: State<Paths>) -> serde_json::Value {
+    serde_json::json!({ "state": paths.sync(), "files": paths.files() })
+}
+
+#[tauri::command]
+pub fn state_export(db: State<Db>, paths: State<Paths>, name: String) -> Result<Snapshot, String> {
+    export_snapshot(&db, &paths.sync(), &name)
+}
+
+/// Replaces this computer's DB with the other one's snapshot (the current DB is kept as `pre-restore-<label>.db`).
+#[tauri::command]
+pub fn state_import(db: State<Db>, paths: State<Paths>, name: String, sha256: String, label: String) -> Result<(), String> {
+    if !valid_label(&name) || !valid_label(&label) {
+        return Err("etiqueta inválida".into());
+    }
+    replace_db(&db, &paths.db(), &paths.backups().join(format!("pre-restore-{label}.db")), &paths.sync().join(format!("{name}.db")), Some(&sha256))
+}
+
+/// Manifest `<name>.json` of a computer's snapshot; `None` when that computer has not exported yet.
+#[tauri::command]
+pub fn state_read(paths: State<Paths>, name: String) -> Result<Option<String>, String> {
+    if !valid_label(&name) {
+        return Err("nombre de equipo inválido".into());
+    }
+    match fs::read_to_string(paths.sync().join(format!("{name}.json"))) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn state_write(paths: State<Paths>, name: String, content: String) -> Result<(), String> {
+    if !valid_label(&name) {
+        return Err("nombre de equipo inválido".into());
+    }
+    let tmp = paths.sync().join(format!("{name}.json.tmp"));
+    fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, paths.sync().join(format!("{name}.json"))).map_err(|e| e.to_string())
 }
 
 /// Snapshots in a backups folder (default: the data folder's `backups/`).
@@ -507,7 +597,7 @@ pub fn backup_list(paths: State<Paths>, access: State<Access>, dir: Option<Strin
             }
         }
     }
-    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    out.sort_by_key(|e| std::cmp::Reverse(e.mtime));
     Ok(out)
 }
 
@@ -536,5 +626,36 @@ mod tests {
         assert!(contained(&root, "sub/file.md").is_ok());
         assert!(valid_label("2026-12-02_1010"));
         assert!(!valid_label("../x"));
+    }
+
+    #[test]
+    fn snapshot_round_trip_between_two_data_dirs() {
+        let root = std::env::temp_dir().join(format!("zinc-state-{}", std::process::id()));
+        let (a, b, shared) = (root.join("a"), root.join("b"), root.join("shared"));
+        for d in [&a, &b, &shared] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let open = |dir: &Path| Db(std::sync::Mutex::new(Some(db::open(&dir.join("zinc.db")).unwrap())));
+        let (da, dbb) = (open(&a), open(&b));
+        db::with(&da, |c| c.execute_batch("CREATE TABLE t(v TEXT); INSERT INTO t VALUES ('de A');").map_err(|e| e.to_string())).unwrap();
+        db::with(&dbb, |c| c.execute_batch("CREATE TABLE t(v TEXT); INSERT INTO t VALUES ('de B');").map_err(|e| e.to_string())).unwrap();
+
+        let snap = export_snapshot(&da, &shared, "EQUIPO-A").unwrap();
+        assert!(!shared.join("EQUIPO-A.db.tmp").exists());
+        let src = shared.join("EQUIPO-A.db");
+        // A wrong checksum (snapshot still arriving) is refused and leaves B untouched.
+        assert!(replace_db(&dbb, &b.join("zinc.db"), &b.join("pre-1.db"), &src, Some("0000")).is_err());
+        let v: String = db::with(&dbb, |c| c.query_row("SELECT v FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(v, "de B");
+        assert!(!b.join("zinc.db.incoming").exists() && !b.join("pre-1.db").exists());
+        replace_db(&dbb, &b.join("zinc.db"), &b.join("pre-2.db"), &src, Some(&snap.sha256)).unwrap();
+        let v: String = db::with(&dbb, |c| c.query_row("SELECT v FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(v, "de A");
+        // The replaced DB was kept.
+        let old = rusqlite::Connection::open(b.join("pre-2.db")).unwrap();
+        let v: String = old.query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, "de B");
+        drop((da, dbb, old));
+        let _ = fs::remove_dir_all(&root);
     }
 }

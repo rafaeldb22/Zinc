@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUpdates } from "../updates";
-import { addDevice, chatSyncEnabled, configureSync, isDeviceId, removeDevice, setChatSync, shareWorkFolder, syncStatus, type WorkFolder } from "../../core/sync";
+import { addDevice, chatSyncEnabled, configureSync, isDeviceId, removeDevice, resolveConflict, setChatSync, shareWorkFolder, syncNow, syncStatus, type WorkFolder } from "../../core/sync";
+import { lastSyncAt, PRINCIPAL_KEY, type Manifest } from "../../core/stateSync";
 import { app } from "../../app";
 import { loadAiConfig, loadBudget, loadPricing } from "../../ai/client";
 import { makeProvider } from "../../ai/providers";
@@ -70,6 +71,7 @@ function useSetting<T>(key: string, fallback: T): [T, (v: T) => void] {
 function General() {
   const [theme, setT] = useState<ThemePref>(currentTheme());
   const [resident, setResident] = useSetting("automations.resident", false);
+  const [keepAwake, setKeepAwake] = useSetting("terminal.keepAwake", true);
   return (
     <>
       <Group title="Apariencia">
@@ -77,6 +79,10 @@ function General() {
       </Group>
       <Group title="Ejecución en segundo plano" desc="Si está activado, cerrar la ventana la oculta en la bandeja del sistema y las automatizaciones siguen funcionando. Para salir del todo usa «Salir» en el icono de la bandeja.">
         <Toggle checked={resident} onChange={(v) => { setResident(v); void app.platform.setResident(v).catch(reportError); }} label="Mantener Zinc en la bandeja al cerrar la ventana" />
+      </Group>
+      <Group title="Mantener activo" desc="Mientras una terminal de IA esté trabajando (con salida en los últimos 5 minutos) Windows no suspende el equipo por inactividad; la pantalla sí puede apagarse. Cerrar la tapa NO lo evita: depende de «Opciones de energía» de Windows. Si lo cambias a «No hacer nada», un portátil cerrado en una mochila se calienta y gasta batería.">
+        <Toggle checked={keepAwake} onChange={(v) => { setKeepAwake(v); void app.platform.setKeepAwake(v).catch(reportError); }} label="Mantener activo mientras la IA trabaja" />
+        <Button size="sm" onClick={() => void app.platform.openPowerOptions().catch(reportError)}>Abrir Opciones de energía</Button>
       </Group>
       <Group title="Idioma"><p className="text-xs text-muted">Español. Los textos de la interfaz están centralizados para facilitar futuras traducciones.</p></Group>
     </>
@@ -363,6 +369,55 @@ function About() {
   );
 }
 
+/** «Todo Zinc»: the database (goals, diary, library, activity, settings…) and the library files, on demand. */
+function AllOfZinc() {
+  const toast = useUi((s) => s.toast);
+  const [principal, setPrincipal] = useSetting(PRINCIPAL_KEY, true);
+  const last = useData(() => lastSyncAt(app.db), ["settings"]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<Manifest | null>(null);
+  const run = async () => {
+    setBusy("Buscando cambios…");
+    try {
+      const r = await syncNow(app.db, (n) => setBusy(`Recibiendo ${n} archivos del otro equipo…`));
+      if (r.kind === "imported") { toast(`Datos de «${r.from}» recibidos. Recargando…`, "success"); location.reload(); return; }
+      if (r.kind === "conflict") setConflict(r.peer);
+      else toast(r.kind === "exported" ? "Enviado. El otro equipo lo recibirá al pulsar «Sincronizar ahora»." : r.kind === "no-peer" ? "Empareja primero otro equipo." : "Todo al día.", "success");
+    } catch (e) { reportError(e); }
+    setBusy(null);
+  };
+  const resolve = async (keep: "mine" | "theirs") => {
+    const peer = conflict!;
+    setConflict(null); setBusy(keep === "theirs" ? "Recibiendo…" : "Enviando…");
+    try {
+      await resolveConflict(app.db, peer, keep);
+      if (keep === "theirs") { location.reload(); return; }
+      toast("Se conservan los datos de este equipo y se envían al otro.", "success");
+    } catch (e) { reportError(e); }
+    setBusy(null);
+  };
+  return (
+    <Group title="Todo Zinc en tus equipos" desc="Además de la bóveda: objetivos con sus hitos, diario, biblioteca, actividad, conversaciones, automatizaciones y ajustes. Este equipo envía sus cambios cada 15 minutos y al cerrar; «Sincronizar ahora» trae los del otro (Zinc se recarga). Tema, paneles, claves de IA y modelos locales se quedan en cada equipo; las integraciones de carpeta guardan rutas de un equipo, así que en el otro hay que volver a elegir la carpeta.">
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="primary" icon={RefreshCw} disabled={!!busy || !!conflict} onClick={() => void run()}>Sincronizar ahora</Button>
+        <span role="status" className="text-xs text-muted">{busy ?? (last.data ? `Última sincronización: ${new Date(last.data).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}` : "Aún no se ha sincronizado")}</span>
+      </div>
+      {conflict && (
+        <div role="alert" className="z-fade rounded-z border border-warn/40 bg-warn/10 px-3 py-2 text-xs space-y-2">
+          <p>Los dos equipos han cambiado datos desde la última sincronización (o es la primera y los dos tienen datos propios). ¿Con cuáles te quedas? Las notas de la bóveda no se pierden en ningún caso, y los datos que se descartan quedan en una copia <code>pre-restore</code> en Datos y copias.</p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => void resolve("mine")}>Este equipo</Button>
+            <Button size="sm" onClick={() => void resolve("theirs")}>«{conflict.name}» ({new Date(conflict.exportedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConflict(null)}>Ahora no</Button>
+          </div>
+        </div>
+      )}
+      <Toggle checked={principal} onChange={setPrincipal} label="Equipo principal: aquí se ejecutan las automatizaciones" />
+      <p className="text-xs text-faint">Marca solo uno de tus equipos como principal, para que los resúmenes, copias y conectores no se ejecuten dos veces.</p>
+    </Group>
+  );
+}
+
 function SyncSettings() {
   const toast = useUi((s) => s.toast);
   const vault = useData(() => app.platform.vaultDir(), []);
@@ -411,6 +466,7 @@ function SyncSettings() {
           Estado de la bóveda: {status.state === "idle" ? "al día" : status.state === "syncing" ? `sincronizando (${status.needFiles} archivos pendientes)` : status.state === "scanning" ? "buscando cambios" : status.state}
         </p>
       </Group>
+      {status.devices.length > 0 && <AllOfZinc />}
       {status.pending.length > 0 && (
         <Group title="Quieren conectarse" desc="Estos dispositivos de tu red han pedido sincronizar con este equipo.">
           {status.pending.map((p) => (

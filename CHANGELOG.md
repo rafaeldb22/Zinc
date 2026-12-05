@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.8.0 · 2026-12-05
+
+- **Nuevo aspecto**: tema oscuro con píldoras, barra lateral y panel flotantes.
+- **Grafo**: los círculos ya no se montan, también tras «Centrar vista». Nueva vista **Universo 3D**: las notas son puntos de luz agrupados por carpeta o proyecto, con foco por grupo.
+- **Calendario y diario**: ánimo de mañana y tarde, emociones, racha, ánimo de los últimos 30 días y «hace una semana». Los eventos se ven, se crean y se borran desde cada día.
+- **Mantener activo**: Windows no suspende el equipo mientras la IA trabaja en una terminal (interruptor en Ajustes, con aviso sobre la tapa).
+- **Todo Zinc en tus equipos**: sincroniza objetivos, diario, biblioteca, ajustes y chats entre dos PCs por Syncthing, con botón «Sincronizar ahora», conflicto eligiendo equipo y un equipo principal para las automatizaciones. Al cerrar, Zinc tarda unos segundos en enviar su copia.
+- **Equipo de IA**: los compañeros de Claude arrancan dentro de la pestaña del coordinador (ya no fallan los paneles). Buzón del equipo con panel en Terminal, avisos de «libre» y entrega automática de mensajes a cada agente. Arranca sin servidores MCP innecesarios para gastar menos tokens.
+- **Pie de terminal**: límites de uso de 5 horas y semana del agente de la pestaña.
+- **Automatizaciones**: si Zinc estaba cerrado, la diaria se ejecuta al abrirlo (salvo las «solo de noche»).
+
 ## 0.7.8
 
 Equipo de IA abre una sesión con paneles. Solo Codex es la opción inicial. También puedes elegir un coordinador Claude con Agent Teams y trabajadores Codex vía MCP.

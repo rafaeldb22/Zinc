@@ -61,7 +61,10 @@ export async function scan(db: Db, platform: Platform, integ: Integration): Prom
   const known = new Map((await db.query<{ external_id: string; document_id: string | null; mtime: number | null; unlinked: number }>(
     "SELECT external_id, document_id, mtime, unlinked FROM external_items WHERE integration_id = ?", [integ.id])).map((k) => [k.external_id, k]));
   const exts = new Set(cfg.extensions?.length ? cfg.extensions : integ.kind === "obsidian" ? ["md"] : [...SUPPORTED_EXT]);
-  const entries = await platform.scanDir(cfg.root, cfg.recursive);
+  // The config travels to the user's other computer, where the folder may not exist or not be authorized yet.
+  const entries = await platform.scanDir(cfg.root, cfg.recursive).catch((e: unknown) => {
+    throw new Error(`Carpeta no encontrada en este PC (o sin permiso): ${cfg.root}. Si la configuraste en otro equipo, vuelve a elegirla aquí. ${String(e)}`);
+  });
   const byRel = new Map(entries.map((e) => [e.rel, e]));
   const errors: string[] = [];
   const candidates = entries.filter((e) => exts.has(e.rel.split(".").pop()?.toLowerCase() ?? ""))

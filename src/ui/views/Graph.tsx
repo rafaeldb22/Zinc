@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Sigma, { DEFAULT_STYLES } from "sigma";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import type Graph from "graphology";
-import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, Grid3x3, Boxes, GitFork, type LucideIcon } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, Grid3x3, Boxes, GitFork, Box, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
 import { getSetting, setSetting } from "../../core/services/settings";
-import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape, type LabelBox } from "../graphModel";
+import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, inLabelView, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape, type LabelBox } from "../graphModel";
 
 const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
   { id: "organic", label: "Orgánico (fuerzas)", icon: Waypoints }, { id: "circle", label: "Círculo", icon: Circle },
@@ -20,6 +20,7 @@ import { openRef, reportError, useUi } from "../store";
 import { Button, cx, Empty, IconButton, Input, Select, Toggle, VaultImage } from "../kit";
 import { token } from "../theme";
 import { REF_KIND_LABEL } from "../refs";
+import Universe from "./Universe";
 
 export default function GraphView() {
   const { route, go } = useUi();
@@ -38,18 +39,22 @@ export default function GraphView() {
     return { d, tagsByRef, projectNames };
   }, ["documents", "relations", "tags", "projects", "tasks", "events", "goals"], [settings?.tags, settings?.tasks, settings?.events, settings?.suggested, settings?.missing]);
 
+  const toast = useUi((s) => s.toast);
   if (!settings) return null;
+  const change = (p: Partial<GraphSettings>) => setSettings((s) => ({ ...s!, ...p }));
   return (
     <div className="relative flex-1 min-h-0 flex">
-      <Canvas settings={settings} data={data.data ?? null} center={center} onCenter={(c) => go({ view: "graph", id: c ?? undefined })} onShape={(shape) => setSettings((s) => ({ ...s!, shape }))} />
-      <Panels settings={settings} onChange={(p) => setSettings((s) => ({ ...s!, ...p }))} center={center} onExitLocal={() => go({ view: "graph" })} />
+      {settings.universe
+        ? <Universe settings={settings} data={data.data ?? null} center={center} onChange={change} onFail={() => { change({ universe: false }); toast("WebGL no está disponible: se muestra el grafo 2D", "error"); }} />
+        : <Canvas settings={settings} data={data.data ?? null} center={center} onCenter={(c) => go({ view: "graph", id: c ?? undefined })} onShape={(shape) => change({ shape })} onUniverse={() => change({ universe: true })} />}
+      <Panels settings={settings} onChange={change} center={center} onExitLocal={() => go({ view: "graph" })} />
     </div>
   );
 }
 
 interface Hover { node: string; x: number; y: number }
 
-function Canvas({ settings, data, center, onCenter, onShape }: { settings: GraphSettings; data: { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> } | null; center: string | null; onCenter: (c: string | null) => void; onShape: (s: GraphShape) => void }) {
+function Canvas({ settings, data, center, onCenter, onShape, onUniverse }: { onUniverse: () => void; settings: GraphSettings; data: { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> } | null; center: string | null; onCenter: (c: string | null) => void; onShape: (s: GraphShape) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const sigma = useRef<Sigma | null>(null);
@@ -61,6 +66,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
   const [hover, setHover] = useState<Hover | null>(null);
   const [running, setRunning] = useState(false);
   const [full, setFull] = useState(false);
+  const [noGl, setNoGl] = useState(false);
   const [theme, setThemeName] = useState(document.documentElement.dataset.theme);
   const shapeRef = useRef(settings.shape);
   shapeRef.current = settings.shape;
@@ -69,7 +75,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
   const toast = useUi((s) => s.toast);
   useEffect(() => { const f = (e: Event) => setThemeName((e as CustomEvent<string>).detail); window.addEventListener("zinc-theme", f); return () => window.removeEventListener("zinc-theme", f); }, []);
 
-  const g = useMemo(() => (data ? buildGraph({ data: data.d, settings, tagsByRef: data.tagsByRef, projectNames: data.projectNames, center }) : null),
+  const g = useMemo(() => (data ? buildGraph({ data: data.d, settings, tagsByRef: data.tagsByRef, projectNames: data.projectNames, center, viewportPx: Math.min(host.current?.clientWidth || 700, host.current?.clientHeight || 700) }) : null),
     // Forces/display-only settings must not rebuild the graph (that would discard the running layout).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, center, settings.search, settings.orphans, settings.colorBy, JSON.stringify(settings.groups), settings.depth, settings.nodeSize, settings.linkThickness]);
@@ -91,6 +97,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
   // (Re)create renderer and layout when the graph topology changes.
   useEffect(() => {
     if (!g || !host.current) return;
+    setNoGl(false);
     graph.current = g;
     const fg = token("fg"), muted = token("muted"), faint = token("faint"), surface = token("surface");
     const edgeColor = theme === "light" ? "#b9c9cc" : "#2f5157";
@@ -100,7 +107,8 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
       const c = String(sa.color ?? "");
       g.setEdgeAttribute(e, "color", a.status === "suggested" ? (theme === "light" ? "#d9c9a0" : "#5a5038") : /^#[0-9a-f]{6}$/i.test(c) ? c + alpha : edgeColor);
     });
-    const s = new Sigma(g, host.current, {
+    let s: Sigma;
+    try { s = new Sigma(g, host.current, {
       styles: { ...DEFAULT_STYLES, nodes: { ...DEFAULT_STYLES.nodes, labelColor: muted, backdropColor: surface, backdropShadowColor: "rgba(0,0,0,0.45)", labelFont: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif", labelSize: 12 } },
       settings: { enableNodeDrag: true, labelRenderedSizeThreshold: settings.textFade, renderLabels: settings.labels, gestureTarget: "graph", hideEdgesOnMove: g.size > 15000, stagePadding: 60, autoRescale: true, itemSizesReference: "screen", minCameraRatio: MIN_RATIO, maxCameraRatio: MAX_RATIO },
       nodeReducer: (key, _d, _a, state, _gs, gr) => {
@@ -115,7 +123,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
         if (!focus || !gr.hasNode(focus)) return {};
         return gr.hasExtremity(key, focus) ? { color: token("accent"), size: 1.4 * settings.linkThickness, zIndex: 1 } : { visibility: "hidden" };
       },
-    });
+    }); } catch (e) { console.error(e); host.current.replaceChildren(); setNoGl(true); return; } // no WebGL at all: say so instead of crashing
     sigma.current = s;
     // Pinch sends Ctrl+wheel, while ordinary scrolling pans in viewport coordinates.
     const el = host.current;
@@ -155,7 +163,7 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
         const d = s.getNodeDisplayData(k);
         if (!d || d.visibility === "hidden") return;
         const p = s.framedGraphToViewport(d), size = s.scaleSize(d.size);
-        if (p.x < -300 || p.y < -50 || p.x > width + 50 || p.y > height + 50) return;
+        if (!inLabelView(p.x, p.y, width, height)) return;
         items.push({ key: k, x: p.x, y: p.y, size, width: textWidth(String(d.label ?? "")), label: !!d.label && size >= threshold });
       });
       items.sort((a, b) => b.size - a.size);
@@ -265,10 +273,12 @@ function Canvas({ settings, data, center, onCenter, onShape }: { settings: Graph
   return (
     <div ref={wrap} className="z-graph relative flex-1 min-w-0 min-h-0">
       <div ref={host} className="absolute inset-0 touch-none" aria-label="Grafo de conocimiento" role="img" />
+      {noGl && <div className="absolute inset-0 grid place-items-center"><Empty icon={Network} title="Este equipo no puede dibujar el grafo">WebGL no está disponible en este sistema. Actualiza los controladores gráficos o activa la aceleración por hardware.</Empty></div>}
       {g && g.order === 0 && <div className="absolute inset-0 grid place-items-center"><Empty icon={Network} title={settings.search ? "Ningún nodo coincide con la búsqueda" : "El grafo está vacío"}>Crea notas con [[enlaces]], importa documentos o activa etiquetas y tareas en los filtros.</Empty></div>}
       <div className="absolute left-3 top-3 flex items-center gap-1 rounded-z border border-line bg-surface/90 p-0.5 backdrop-blur">
         {SHAPES.map((sh) => <IconButton key={sh.id} icon={sh.icon} label={sh.label} active={settings.shape === sh.id} aria-pressed={settings.shape === sh.id} onClick={() => onShape(sh.id)} />)}
         <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+        <IconButton icon={Box} label="Vista 3D (Universo)" onClick={onUniverse} />
         <IconButton icon={running ? Pause : Play} label={running ? "Detener la simulación" : "Reanudar la simulación"} onClick={() => (running ? stopLayout() : settings.shape !== "organic" ? onShape("organic") : startLayout())} />
         <IconButton icon={RotateCcw} label="Reorganizar (borra posiciones no fijadas)" onClick={() => { if (settings.shape !== "organic") onShape("organic"); void resetLayout(); }} />
         <IconButton icon={Crosshair} label="Centrar vista" onClick={() => void sigma.current?.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 300 })} />

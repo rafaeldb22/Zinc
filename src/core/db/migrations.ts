@@ -253,6 +253,11 @@ CREATE TABLE backups (
    ALTER TABLE goals ADD COLUMN path TEXT;
    CREATE TABLE vault_files (path TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL, ref TEXT NOT NULL);
    CREATE INDEX vault_files_ref ON vault_files(ref);`,
+  // v4: journal with morning (content, mood) and afternoon (content_pm, mood_pm) parts; mood 1 = muy bajo … 5 = muy bien; emotions = JSON array of labels.
+  `ALTER TABLE journal_entries ADD COLUMN mood INTEGER CHECK (mood BETWEEN 1 AND 5);
+   ALTER TABLE journal_entries ADD COLUMN mood_pm INTEGER CHECK (mood_pm BETWEEN 1 AND 5);
+   ALTER TABLE journal_entries ADD COLUMN content_pm TEXT NOT NULL DEFAULT '';
+   ALTER TABLE journal_entries ADD COLUMN emotions TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

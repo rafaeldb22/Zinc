@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle } from "lucide-react";
 import { app } from "../../app";
 import { loadLayout, saveLayout, normalizeLayout, type WidgetSlot } from "../../core/services/dashboards";
@@ -11,6 +10,7 @@ import { listInbox } from "../../core/services/personal";
 import { pendingSuggestions } from "../../core/services/relations";
 import { PROVIDER_NAME, type ProviderId } from "../../ai/types";
 import { useData } from "../hooks";
+import { limitWindows, useAiLimits, usedNow, type Win } from "../aiLimits";
 import { openRef, reportError, useUi } from "../store";
 import { Button, cx, IconButton, Markdown, fmtDate, relTime } from "../kit";
 import { draggable } from "../dnd";
@@ -179,25 +179,16 @@ function PendingW() {
 
 const fmtTokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} k` : String(n);
 
-type Win = { used: number; resets: number } | null;
-type Limits = { claude: Record<string, { used_percentage?: number; resets_at?: number }> | null; codex: Record<string, { used_percent?: number; resets_at?: number } | null> | null };
-const win = (used?: number, resets?: number): Win => (typeof used === "number" ? { used, resets: resets ?? 0 } : null);
 
 /** How much of each subscription's 5-hour and weekly limits is used. Claude Code reports it to Zinc's status line
  *  after each reply in the terminal and Codex writes it in its session logs (pty.rs); re-read every minute. */
 function LimitsW() {
-  const r = useData(() => invoke<Limits>("ai_limits"), []);
-  const { reload } = r;
-  useEffect(() => { const t = setInterval(reload, 60_000); window.addEventListener("focus", reload); return () => { clearInterval(t); window.removeEventListener("focus", reload); }; }, [reload]);
-  const c = r.data?.claude, x = r.data?.codex;
-  const rows: [string, Win, Win][] = [
-    ["Claude Code", win(c?.five_hour?.used_percentage, c?.five_hour?.resets_at), win(c?.seven_day?.used_percentage, c?.seven_day?.resets_at)],
-    ["Codex", win(x?.primary?.used_percent, x?.primary?.resets_at), win(x?.secondary?.used_percent, x?.secondary?.resets_at)],
-  ];
-  const now = Date.now() / 1000;
+  const data = useAiLimits();
+  const c = data?.claude;
+  const rows: [string, Win, Win][] = (["claude", "codex"] as const).map((t) => [t === "claude" ? "Claude Code" : "Codex", limitWindows(data, t).five, limitWindows(data, t).week]);
   const bar = (label: string, w: Win) => {
-    const live = w && w.resets > now; // a window whose reset time passed is back to 0
-    const used = live ? Math.round(w.used) : 0;
+    const used = usedNow(w);
+    const live = w && w.resets > Date.now() / 1000;
     return (
       <div className="flex-1 min-w-0" title={live ? `Se reinicia ${new Date(w.resets * 1000).toLocaleString("es-ES", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : undefined}>
         <div className="flex justify-between text-[11px] text-faint"><span>{label}</span><span className={cx(used >= 90 && "text-danger", used >= 70 && used < 90 && "text-warn")}>{w ? `${used}%` : "—"}</span></div>

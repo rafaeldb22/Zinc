@@ -1,5 +1,6 @@
 // Local automation engine. Runs only while Zinc (or its tray-resident process) is running; missed
 // runs are recovered once at startup when still relevant. Times follow the system time zone.
+// Daily ones: today's missed run happens once at startup, unless it is «solo de noche» and its time has passed.
 import type { Db } from "../core/db/types";
 import type { Platform } from "../core/platform";
 import { bus } from "../core/bus";
@@ -7,10 +8,11 @@ import { nowIso, uid } from "../core/util";
 import { notify } from "../core/services/personal";
 import { occurrencesBetween } from "../core/services/events";
 import { audit } from "../core/services/audit";
+import { isPrincipal } from "../core/stateSync";
 import { HANDLERS, type AutomationContext } from "./handlers";
 
 export type Schedule =
-  | { type: "daily"; time: string }                // "HH:MM"
+  | { type: "daily"; time: string; night?: boolean } // "HH:MM"; night: skipped at startup once its time has passed
   | { type: "weekly"; day: number; time: string }  // day: 0 = domingo … 6 = sábado
   | { type: "interval"; minutes: number }
   | { type: "manual" };
@@ -36,9 +38,8 @@ export function nextRun(s: Schedule, from: Date): Date | null {
   return d;
 }
 
-/** How long after its scheduled time a missed run is still worth doing at startup. */
+/** How long after its scheduled time a missed weekly / interval run is still worth doing at startup. */
 function catchUpWindowMs(s: Schedule): number {
-  if (s.type === "daily") return 12 * 3600_000;
   if (s.type === "weekly") return 2 * 86400_000;
   if (s.type === "interval") return s.minutes * 60_000;
   return 0;
@@ -46,7 +47,7 @@ function catchUpWindowMs(s: Schedule): number {
 
 export const DEFAULT_AUTOMATIONS: { kind: string; name: string; schedule: Schedule }[] = [
   { kind: "morning_summary", name: "Resumen matutino", schedule: { type: "daily", time: "08:00" } },
-  { kind: "evening_summary", name: "Resumen nocturno", schedule: { type: "daily", time: "21:30" } },
+  { kind: "evening_summary", name: "Resumen nocturno", schedule: { type: "daily", time: "21:30", night: true } },
   { kind: "weekly_review", name: "Revisión semanal", schedule: { type: "weekly", day: 0, time: "18:00" } },
   { kind: "doc_organize", name: "Organización documental", schedule: { type: "interval", minutes: 60 } },
   { kind: "task_detection", name: "Detección de tareas", schedule: { type: "daily", time: "13:00" } },
@@ -62,9 +63,18 @@ export async function ensureDefaultAutomations(db: Db) {
   const now = nowIso();
   for (const a of DEFAULT_AUTOMATIONS) {
     if (existing.has(a.kind)) continue;
-    await db.execute("INSERT INTO automations(id, name, kind, enabled, schedule, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)",
-      [uid(), a.name, a.kind, JSON.stringify(a.schedule), now, now]);
+    // NOT EXISTS in the same statement: `kind` has no UNIQUE, and two concurrent boots must not duplicate it.
+    await db.execute("INSERT INTO automations(id, name, kind, enabled, schedule, created_at, updated_at) SELECT ?, ?, ?, 0, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM automations WHERE kind = ?)",
+      [uid(), a.name, a.kind, JSON.stringify(a.schedule), now, now, a.kind]);
   }
+  // Once: databases created before «solo de noche» get it on the evening summary, if the user kept its default time.
+  const mark = "migrated.evening_night";
+  if ((await db.query("SELECT 1 FROM settings WHERE key = ?", [mark])).length) return;
+  await db.batch([
+    { sql: "UPDATE automations SET schedule = ? WHERE kind = 'evening_summary' AND schedule = ?",
+      params: [JSON.stringify({ type: "daily", time: "21:30", night: true }), JSON.stringify({ type: "daily", time: "21:30" })] },
+    { sql: "INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES (?, 'true', ?)", params: [mark, now] },
+  ]);
 }
 
 export async function listAutomations(db: Db) {
@@ -127,16 +137,30 @@ export async function runAutomation(db: Db, platform: Platform, a: Automation, s
  * inside its catch-up window; otherwise the miss is recorded as skipped and rescheduled.
  */
 export async function tick(db: Db, platform: Platform, now = new Date(), recover = false) {
-  const due = await db.query<Automation>("SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?", [now.toISOString()]);
+  // With two computers only the principal one runs automations (reminders still show on both).
+  const due = !(await isPrincipal(db)) ? [] :
+    await db.query<Automation>("SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?", [now.toISOString()]);
   for (const a of due) {
     const schedule = JSON.parse(a.schedule) as Schedule;
-    const late = now.getTime() - Date.parse(a.next_run_at!);
-    if (recover && late > catchUpWindowMs(schedule)) {
-      await db.batch([
-        { sql: "INSERT INTO automation_runs(id, automation_id, scheduled_for, started_at, finished_at, status, output) VALUES (?, ?, ?, ?, ?, 'skipped', ?)",
-          params: [uid(), a.id, a.next_run_at, nowIso(), nowIso(), "Zinc no estaba abierto a la hora programada; la ejecución ya no era relevante."] },
-        { sql: "UPDATE automations SET next_run_at = ? WHERE id = ?", params: [nextRun(schedule, now)?.toISOString() ?? null, a.id] },
-      ]);
+    const skip = (why: string) => db.batch([
+      { sql: "INSERT INTO automation_runs(id, automation_id, scheduled_for, started_at, finished_at, status, output) VALUES (?, ?, ?, ?, ?, 'skipped', ?)",
+        params: [uid(), a.id, a.next_run_at, nowIso(), nowIso(), why] },
+      { sql: "UPDATE automations SET next_run_at = ? WHERE id = ?", params: [nextRun(schedule, now)?.toISOString() ?? null, a.id] },
+    ]);
+    if (recover && schedule.type === "daily") {
+      // Only today's run is recovered, however many days Zinc was closed; «today» is the local wall-clock day.
+      const [h, m] = schedule.time.split(":").map(Number);
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h!, m!);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+      const [ran] = await db.query("SELECT 1 FROM automation_runs WHERE automation_id = ? AND started_at >= ? AND status <> 'skipped'", [a.id, midnight]);
+      if (today > now) await skip("Zinc no estaba abierto a la hora programada; solo se recupera la de hoy, que aún no ha llegado.");
+      else if (schedule.night) await skip("Solo de noche: Zinc no estaba abierto a su hora y ya ha pasado.");
+      else if (ran) await skip("Ya se ejecutó hoy.");
+      else await runAutomation(db, platform, a, today.toISOString());
+      continue;
+    }
+    if (recover && now.getTime() - Date.parse(a.next_run_at!) > catchUpWindowMs(schedule)) {
+      await skip("Zinc no estaba abierto a la hora programada; la ejecución ya no era relevante.");
       continue;
     }
     await runAutomation(db, platform, a, a.next_run_at);

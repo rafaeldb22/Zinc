@@ -16,12 +16,12 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" 
 export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ variant = "default", size = "md", icon: Icon, className, children, type = "button", ...p }, ref) {
   return (
     <button ref={ref} type={type} {...p}
-      className={cx("z-press inline-flex items-center gap-1.5 rounded-z border select-none whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none",
-        size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
-        variant === "primary" && "bg-accent text-accent-fg border-transparent hover:brightness-110",
-        variant === "default" && "bg-surface border-line hover:bg-surface-2",
+      className={cx("z-press inline-flex items-center gap-1.5 rounded-full border select-none whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none",
+        size === "sm" ? "h-6 px-2.5 text-xs" : "h-7 px-3 text-[13px]",
+        variant === "primary" && "bg-accent text-accent-fg border-transparent hover:brightness-90",
+        variant === "default" && "bg-surface border-line-control hover:bg-surface-2",
         variant === "ghost" && "border-transparent bg-transparent hover:bg-surface-2 text-muted hover:text-fg",
-        variant === "danger" && "bg-transparent border-line text-danger hover:bg-surface-2",
+        variant === "danger" && "bg-transparent border-line-control text-danger hover:bg-surface-2",
         className)}>
       {Icon && <Icon size={size === "sm" ? 13 : 14} strokeWidth={1.75} aria-hidden />}
       {children}
@@ -32,13 +32,13 @@ export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ 
 export function IconButton({ icon: Icon, label, active, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} {...p}
-      className={cx("z-press inline-flex h-7 w-7 items-center justify-center rounded-z text-muted hover:text-fg hover:bg-surface-2 disabled:opacity-40", active && "text-fg bg-surface-2", className)}>
+      className={cx("z-press inline-flex h-7 w-7 items-center justify-center rounded-full text-muted hover:text-fg hover:bg-surface-2 disabled:opacity-40", active && "text-fg bg-surface-2", className)}>
       <Icon size={15} strokeWidth={1.75} aria-hidden />
     </button>
   );
 }
 
-const field = "w-full rounded-z border border-line bg-surface px-2 h-7 text-[13px] placeholder:text-faint focus:border-accent focus:outline-none";
+const field = "w-full rounded-z border border-line-control bg-surface px-2 h-7 text-[13px] placeholder:text-faint focus:border-accent focus:outline-none";
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...p }, ref) {
   return <input ref={ref} {...p} className={cx(field, className)} />;
 });
@@ -103,10 +103,10 @@ export function Header({ title, children, sub }: { title: ReactNode; sub?: React
 
 export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: LucideIcon }[] }) {
   return (
-    <div role="tablist" className="inline-flex rounded-z border border-line bg-surface p-0.5">
+    <div role="tablist" className="inline-flex rounded-full border border-line-control bg-surface p-0.5">
       {options.map((o) => (
         <button key={o.value} type="button" role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
-          className={cx("inline-flex items-center gap-1 h-6 px-2 rounded-[3px] text-xs whitespace-nowrap", value === o.value ? "bg-surface-2 text-fg" : "text-muted hover:text-fg")}>
+          className={cx("inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-xs whitespace-nowrap", value === o.value ? "bg-fg text-bg" : "text-muted hover:text-fg")}>
           {o.icon && <o.icon size={13} strokeWidth={1.75} aria-hidden />}{o.label}
         </button>
       ))}

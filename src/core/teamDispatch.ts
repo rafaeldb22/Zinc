@@ -1,65 +1,31 @@
-export const BOARD = "Notas/Tablero del equipo.md";
-export const DESTINATIONS = ["programador", "revisor", "organizador"] as const;
-type Destination = typeof DESTINATIONS[number];
-export type Assignment = { id: string; rol: Destination; tarea: string };
+// Phase 3 of the team mailbox: Zinc hands each message to its recipient's psmux pane as soon as that agent says
+// «libre» (hooks/notify write it to the mailbox), without polling. Pure logic; Terminal.tsx does the I/O.
+export type Mensaje = { id: string; ts: string; de: string; para: string; tipo: string; ficha?: string; texto: string };
 
-export function parseAssignments(board: string): Assignment[] {
-  const assignments = new Map<string, Assignment>();
-  const conflicts = new Set<string>();
-  for (const line of board.split(/\r?\n/)) {
-    const prefix = "- zinc-reparto ";
-    if (!line.startsWith(prefix) || line.length > 800) continue;
-    try {
-      const row = JSON.parse(line.slice(prefix.length));
-      if (!row || typeof row.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id)
-        || !DESTINATIONS.includes(row.rol) || typeof row.tarea !== "string"
-        || !/^Tareas\/[^/\\:<>"|?*#\[\]\u0000-\u001f]{1,220}\.md$/.test(row.tarea)) continue;
-      const previous = assignments.get(row.id);
-      if (previous && (previous.rol !== row.rol || previous.tarea !== row.tarea)) conflicts.add(row.id);
-      assignments.set(row.id, { id: row.id, rol: row.rol, tarea: row.tarea });
-    } catch { /* Ordinary Markdown and unfinished requests do not create assignments. */ }
+/** Per role: log index of the last message handed over and log length at that moment. */
+export type Delivered = Record<string, { msg: number; at: number }>;
+
+/**
+ * The messages to hand over now, one per role with a pane: its oldest undelivered message, if the role said «libre»
+ * after its last delivery (an older «libre» belongs to the turn before). Updates `delivered`.
+ */
+export function nextDeliveries(log: Mensaje[], panes: Record<string, number>, delivered: Delivered): Mensaje[] {
+  const out: Mensaje[] = [];
+  for (const role of Object.keys(panes)) {
+    const last = delivered[role] ?? { msg: -1, at: 0 };
+    const state = log.findLastIndex((m) => m.tipo === "estado" && m.de === role);
+    if (state < last.at || log[state]?.texto !== "libre") continue;
+    const next = log.findIndex((m, i) => i > last.msg && m.para === role && m.tipo !== "estado" && m.de !== role);
+    if (next < 0) continue;
+    delivered[role] = { msg: next, at: log.length };
+    out.push(log[next]!);
   }
-  return [...assignments.values()].filter((row) => !conflicts.has(row.id));
+  return out;
 }
 
-export function assignmentText(row: Assignment): string {
-  return 'Encargo de Zinc [' + row.id + ']. Eres ' + row.rol + '. Lee el tablero y abre exclusivamente la ficha ' +
-    JSON.stringify(row.tarea) + '. Sigue el flujo de tu rol, registra la recepción y comunica cualquier bloqueo. Conserva tus permisos y aprobaciones.';
-}
+/** What the recipient reads in its terminal: one line, with how to answer. */
+export const deliveryText = (m: Mensaje) =>
+  plain(`[Buzón] De ${m.de} para ${m.para} (${m.tipo}): ${m.texto}${m.ficha ? ` · Ficha: ${m.ficha}` : ""} · Para responder: zinc-equipo enviar --para ${m.de} --tipo respuesta "..."`);
 
-export function receivedInHistory(turns: unknown, message: string): boolean {
-  if (!Array.isArray(turns)) return false;
-  return turns.some((turn) => Array.isArray(turn.items) && turn.items.some(
-    (item: {type?: string; content?: {type: string; text?: string}[]}) =>
-      item.type === "userMessage" && item.content?.some((part) => part.type === "text" && part.text === message),
-  ));
-}
-
-/** A replay gets a new RPC id. Match the approval to the original Codex item instead. */
-export function approvalKey(method: string, params?: Record<string, unknown>): string | undefined {
-  if (method !== "item/commandExecution/requestApproval" && method !== "item/fileChange/requestApproval") return;
-  if (typeof params?.threadId !== "string" || typeof params.turnId !== "string" || typeof params.itemId !== "string") return;
-  return JSON.stringify([method, params.threadId, params.turnId, params.itemId, params.approvalId ?? params.startedAtMs]);
-}
-
-
-export function completedRoles(board: string, teamId: string): string[] {
-  const prefix = `- zinc-entrega ${teamId} `;
-  return DESTINATIONS.filter((role) => board.split(/\r?\n/).includes(prefix + role));
-}
-
-export type Effort = "low" | "medium" | "high";
-export function teamTasks(board: string, team: string) {
-  const prefix = "- zinc-nivel " + team + " ";
-  const entries: string[] = [];
-  const levels = new Map<string, Effort>();
-  for (const line of board.split(/\r?\n/)) {
-    if (!line.startsWith(prefix) || line.length > 900) continue;
-    const [level, ...parts] = line.slice(prefix.length).split(" ");
-    if (level !== "low" && level !== "medium" && level !== "high") continue;
-    const entry = "- zinc-reparto " + parts.join(" ");
-    const row = parseAssignments(entry)[0];
-    if (row) { entries.push(entry); levels.set(row.id, level); }
-  }
-  return parseAssignments(entries.join("\n")).map(row => ({ ...row, effort: levels.get(row.id)! }));
-}
+// Codex's TUI drops these when psmux types them (tested with Codex 0.174 and psmux 3.4.0): use ASCII instead.
+const plain = (t: string) => t.replace(/[«»“”„]/g, '"').replace(/[‘’]/g, "'").replace(/[—–]/g, "-").replace(/→/g, "->").replace(/…/g, "...");

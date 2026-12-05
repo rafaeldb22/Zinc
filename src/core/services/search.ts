@@ -49,7 +49,7 @@ export async function rebuildSearchIndex(db: Db): Promise<number> {
     { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'project:'||id, 'project', name, description, '' FROM projects" },
     { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'goal:'||id, 'goal', title, description, '' FROM goals" },
     { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'event:'||id, 'event', title, description, '' FROM events" },
-    { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'journal:'||date, 'journal', 'Diario '||date, content, '' FROM journal_entries" },
+    { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'journal:'||date, 'journal', 'Diario '||date, trim(content || ' ' || content_pm), '' FROM journal_entries" },
     { sql: "INSERT INTO search_index(ref, kind, title, body, tags) SELECT 'entity:'||id, 'entity', name, description, type FROM entities" },
     { sql: "INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')" },
   ]);

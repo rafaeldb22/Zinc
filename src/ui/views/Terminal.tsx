@@ -3,6 +3,7 @@
 // and goals as Markdown; the vault watcher brings those into Zinc as they are written.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -14,7 +15,8 @@ import { reportError, useUi } from "../store";
 import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
-import { BOARD, completedRoles, teamTasks, type Effort } from "../../core/teamDispatch";
+import { limitWindows, useAiLimits, usedNow, type Win } from "../aiLimits";
+import { deliveryText, nextDeliveries, type Delivered, type Mensaje } from "../../core/teamDispatch";
 
 type Tool = "claude" | "codex";
 const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", codex: "Codex" };
@@ -93,72 +95,67 @@ const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
  * The command typed into the shell. Model names are user input: only allow CLI-safe characters.
  * `addDir` (the vault, when working in a repo) gives Claude access to it and, with the env set by pty.rs, its CLAUDE.md.
  */
-export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false, prompt?: string, effort?: Effort): string {
+export function launchCommand(tool: Tool, model: string, addDir?: string, resume = false, prompt?: string): string {
   const m = model.trim();
   if (m && !/^[\w.:-]+$/.test(m)) throw new Error("Nombre de modelo no válido");
   if (addDir && /['\r\n`]/.test(addDir)) throw new Error("Ruta de la bóveda no válida");
   // Resume opens each CLI's own picker of past conversations (synced ones included).
   // --no-daemon: the npm build of Codex has no "complete local package" for the shared background server and fails to start.
-  if (effort && !["low", "medium", "high"].includes(effort)) throw new Error("Nivel de IA no válido");
   const first = prompt ? ` ${psQuote(prompt)}` : ""; // the opening message of an AI team member
-  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${effort ? " -c model_reasoning_effort=" + effort : ""}${m ? ` -m ${m}` : ""}${first}`;
+  if (tool === "codex") return `codex${resume ? " resume" : ""} --no-daemon${m ? ` -m ${m}` : ""}${first}`;
   // The env var (set by pty.rs) points to Zinc's settings: a status line that records the plan limits for Home.
-  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""}${effort ? " --effort " + effort : ""} --settings $env:ZINC_CLAUDE_SETTINGS${first}`;
+  return `claude${resume ? " --resume" : ""}${m ? ` --model ${m}` : ""}${addDir ? ` --add-dir '${addDir}'` : ""} --settings $env:ZINC_CLAUDE_SETTINGS${first}`;
 }
 
 /** One PowerShell argument, literal: single quotes (PowerShell also treats curly ones as quotes) are doubled, line breaks flattened. */
 export const psQuote = (t: string) => `'${t.replace(/[\u0000-\u001f]+/g, " ").replace(/['\u2018\u2019\u201a\u201b]/g, "''")}'`;
 
-// ---------- AI team: several CLIs in their own tabs, each with a role, coordinating through one vault note ----------
+// ---------- AI team: one psmux session; the coordinator starts and talks to the workers ----------
 type RoleId = "coordinador" | "programador" | "revisor" | "organizador";
-export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool; brief: string }[] = [
-  { id: "coordinador", name: "Coordinador", desc: "Divide el objetivo en tareas y las reparte", tool: "claude",
-    brief: "Eres el COORDINADOR. Divide el objetivo en tareas pequeñas en Tareas/ (formato de CLAUDE.md) con `asignada:` Programador, Revisor u Organizador, y apúntalas en el tablero. Vuelve a mirarlo a menudo, reparte lo nuevo y avisa al usuario cuando todo esté hecho. No programes tú." },
-  { id: "programador", name: "Programador", desc: "Hace las tareas que le asignan", tool: "claude",
-    brief: "Eres el PROGRAMADOR. Coge las tareas con `asignada: Programador`, ponlas `estado: en curso`, hazlas, ponlas `en espera` para que las revise el Revisor y anota en el tablero qué hiciste y qué archivos tocaste." },
-  { id: "revisor", name: "Revisor", desc: "Revisa y prueba lo que hacen los demás", tool: "codex",
-    brief: "Eres el REVISOR. Revisa las tareas en `en espera` del Programador: lee el cambio y pruébalo (tests, compilación). Si está bien, márcala `hecha`; si no, devuélvela a `pendiente` con lo que falla escrito en la tarea y en el tablero." },
-  { id: "organizador", name: "Organizador", desc: "Guarda el conocimiento y ordena la bóveda", tool: "claude",
-    brief: "Eres el ORGANIZADOR. Guarda en notas las decisiones del equipo, ponles nivel, ↑ [[Padre]] y ## Mapa según CLAUDE.md, enlaza ideas y apunta en el Registro del plan de trabajo del proyecto lo que el equipo termine." },
+export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool }[] = [
+  { id: "coordinador", name: "Coordinador", desc: "Divide el objetivo en tareas y las reparte", tool: "claude" },
+  { id: "programador", name: "Programador", desc: "Hace las tareas que le asignan", tool: "claude" },
+  { id: "revisor", name: "Revisor", desc: "Revisa y prueba lo que hacen los demás", tool: "codex" },
+  { id: "organizador", name: "Organizador", desc: "Guarda el conocimiento y ordena la bóveda", tool: "claude" },
 ];
 
-export function teamPrompt(role: RoleId, goal: string, members: string[], teamId = ""): string {
-  const r = ROLES.find((x) => x.id === role)!;
-  return [
-    `Trabajas en un equipo de IAs, cada una en su pestaña de la terminal de Zinc: ${members.join(", ")}.`,
-    `Objetivo del equipo: ${goal.trim() || (role === "coordinador" ? "pregúntaselo al usuario" : "lo que el Coordinador reparta")}.`,
-    r.brief,
-    role === "coordinador"
-      ? `Elige esfuerzo low para fichas sencillas, medium para habituales o high para complejas. Para cada encargo publica en el tablero una línea como: - zinc-nivel ${teamId} medium {"id":"id-unico","rol":"programador","tarea":"Tareas/Ficha.md"}. Usa un id distinto por encargo y uno de los roles activos programador, revisor u organizador.`
-      : "",
-    "Los encargos con nivel los ejecuta la terminal dedicada al abrir la ficha desde la pestaña del rol. Espera su entrega para evitar duplicar trabajo.",
-    "Os coordináis por la nota «Tablero del equipo» de Notas/ (créala si no existe, como subtema del proyecto del objetivo): léela antes de empezar algo, apúntate en lo que coges y no toques lo que otro tiene en curso.",
-    `Identificador del equipo: ${teamId}. Inclúyelo en cada mensaje del tablero y atiende solo mensajes de este equipo dirigidos a tu rol. Escribe ahí preguntas y respuestas con remitente, destinatario y ficha.` ,
-    role === "coordinador"
-      ? `Tras repartir, consulta el tablero cada 30 segundos mientras haya encargos activos. Lee las entregas incluidas las líneas zinc-fin. Si su archivo de salida aún no existe, búscalo en la siguiente consulta. Busca también en Notas/ los archivos que empiezan por Salida ${teamId} y lee los que correspondan a la entrega. Contrasta sus resultados y evidencias con las fichas y archivos modificados. Responde con tu revisión o pide correcciones en el tablero.`
-      : "Al terminar cada encargo, escribe una entrega dirigida al Coordinador indicando ficha, resultado, archivos, comprobaciones y salida pertinente de tu terminal. Omite secretos y datos privados. Cierra la entrega con una línea literal - zinc-entrega EQUIPO ROL , sustituyendo EQUIPO por el identificador de tu equipo y ROL por tu rol en minúsculas. Escribe la línea solo después de guardar la evidencia. Si esperas una respuesta o un encargo, consulta el tablero cada 30 segundos hasta 20 veces.",
-  ].filter(Boolean).join(" ");
-}
+interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; shared?: boolean; mixed?: boolean; workers?: string[] }
 
-interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; role: RoleId; effort?: Effort; assignment?: string; shared?: boolean; mixed?: boolean; workers?: number }
-
-export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mixed">, which: Tool, m: string, prompt: string): string {
+export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mixed">, which: Tool, m: string, prompt: string, vault: string): string {
   const session = "zinc-" + start.teamId;
   if (!/^zinc-[a-f0-9-]{36}$/.test(session)) throw new Error("Sesión de equipo no válida");
-  const config = start.mixed ? " --mcp-config $env:ZINC_TEAM_MCP" : "";
-  const lead = which === "codex" ? launchCommand("codex", m, undefined, false, prompt) : launchCommand("claude", m).replace(" --settings", " --teammate-mode tmux" + config + " --settings") + " " + psQuote(prompt);
-  const splits = which === "codex" ? Array.from({ length: start.workers ?? 0 }, () => "& $mux split-window -d -t " + session + "; if ($LASTEXITCODE) { throw 'No se pudo dividir el panel' }; & $mux select-layout -t " + session + " tiled; ").join("") : "";
+  // psmux reuses a pre-started «warm» server whose panes keep an older environment: pass the variables with -e
+  // and the MCP file as a literal path. `--` stops the variadic --mcp-config from swallowing the prompt.
+  const config = "(Join-Path $env:TEMP '" + session + ".json')";
+  // Team tabs get their own Claude settings and Codex notify (pty.rs): each turn's end writes «libre» to the mailbox.
+  const lead = which === "codex" ? launchCommand("codex", m, undefined, false, prompt).replace(" --no-daemon", " --no-daemon -c $env:ZINC_CODEX_NOTIFY")
+    : launchCommand("claude", m).replace(" --settings", " --teammate-mode in-process --strict-mcp-config" + (start.mixed ? " --mcp-config " + config : "") + " --settings") + " -- " + psQuote(prompt);
+  // Each worker pane knows its role (ZINC_ROL), for `zinc-equipo` and Codex notify. A detached split lands right
+  // after pane 0, so splitting in reverse leaves the panes in the order of the roles.
+  const splits = which === "codex" ? [...(start.workers ?? [])].reverse().map((rol) => "& $mux split-window -d -t " + session + " -e ZINC_ROL=" + rol.replace(/[^\p{L}]/gu, "") + "; if ($LASTEXITCODE) { throw 'No se pudo dividir el panel' }; & $mux select-layout -t " + session + " tiled; ").join("") : "";
   const setup = start.mixed
-    ? "$env:ZINC_TEAM_MCP = Join-Path $env:TEMP '" + session + ".json'; [IO.File]::WriteAllText($env:ZINC_TEAM_MCP, " +
+    ? "[IO.File]::WriteAllText(" + config + ", " +
       psQuote(JSON.stringify({ mcpServers: { codex: { command: "powershell.exe", args: ["-NoProfile", "-Command", "npx.cmd --yes --package=@openai/codex@0.115.0 codex mcp-server"] } } })) + "); "
     : "";
   return "$mux = (Get-Command tmux.exe -ErrorAction SilentlyContinue).Source; if (!$mux) { $mux = Join-Path $env:LOCALAPPDATA 'Zinc/tools/psmux-3.4.0/tmux.exe' }; " +
-    "if (!(Test-Path $mux)) { throw 'Instala psmux para abrir un equipo con paneles' }; " +
-    "$env:PATH = (Split-Path $mux) + ';' + (Join-Path $env:APPDATA 'npm') + ';' + $env:PATH; $env:CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = '1'; " + setup +
-    "& $mux new-session -d -s " + session + "; if ($LASTEXITCODE) { throw 'No se pudo abrir la sesión' }; try { " + splits +
+    "if (!(Test-Path $mux)) { throw 'Instala psmux para abrir un equipo con paneles' }; " + setup +
+    "& $mux new-session -d -s " + session + " -e CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 -e ZINC_EQUIPO=" + start.teamId + " -e ZINC_ROL=Coordinador -e " + psQuote("ZINC_BOVEDA=" + vault) + " -e \"ZINC_CLAUDE_SETTINGS=$env:ZINC_CLAUDE_EQUIPO_SETTINGS\" -e \"ZINC_CODEX_NOTIFY=$env:ZINC_CODEX_NOTIFY\" " +
+    "-e (\"PATH=\" + (Split-Path $mux) + ';' + (Join-Path $env:APPDATA 'npm') + ';' + $env:PATH + ';'); if ($LASTEXITCODE) { throw 'No se pudo abrir la sesión' }; try { " + splits +
     "& $mux send-keys -t " + session + " -l " + psQuote(lead) + "; if ($LASTEXITCODE) { throw 'No se pudo iniciar el coordinador' }; " +
     "& $mux send-keys -t " + session + " Enter; & $mux attach-session -t " + session +
-    " } finally { & $mux kill-session -t " + session + (start.mixed ? "; Remove-Item -LiteralPath $env:ZINC_TEAM_MCP -ErrorAction SilentlyContinue" : "") + " }";
+    " } finally { & $mux kill-session -t " + session + (start.mixed ? "; Remove-Item -LiteralPath " + config + " -ErrorAction SilentlyContinue" : "") + " }";
+}
+
+/** Opening message of the team's coordinator: short, it is re-read on every turn. */
+export function coordinatorPrompt(codexOnly: boolean, mixed: boolean, roles: string, goal: string): string {
+  return [
+    "Eres el coordinador. Antes de repartir, pregunta al usuario si prioriza modelos eficientes, normales o exigentes y elige uno por encargo.",
+    codexOnly
+      ? "Cada trabajador tiene un panel PowerShell de esta sesión tmux, en el orden de los roles (tmux list-panes). Arranca en cada uno un codex interactivo con el modelo elegido y -c $env:ZINC_CODEX_NOTIFY (send-keys -l y luego Enter aparte), dale rol y tarea, y lee sus resultados con capture-pane. Después, encargos, dudas y entregas van por zinc-equipo enviar --para <rol> (díselo también a ellos): Zinc se los escribe al destinatario cuando queda libre. Respeta los permisos y consulta al usuario lo que requiera confirmación."
+      : "Crea un Agent Team con un compañero por rol, llamado exactamente como el rol, y comunícate solo con SendMessage. Transmite al usuario sus dudas y respeta las aprobaciones.",
+    "Roles: " + roles + "." + (mixed ? " Los compañeros de roles Codex delegan por MCP codex y siguen el hilo con codex-reply." : ""),
+    goal.trim() ? "Objetivo: " + goal.trim() : "Pregunta también el objetivo.",
+  ].join(" ");
 }
 
 /** «Equipo de IA»: pick roles and a goal; each member opens in its own tab. Also switches the background organiser. */
@@ -177,15 +174,9 @@ function TeamButton({ onLaunch }: { onLaunch: (members: Start[]) => void }) {
     const teamId = crypto.randomUUID();
     const mixed = !codexOnly && chosen.some(r => cfg[r.id].tool === "codex");
     const roles = chosen.map(r => r.name + " (" + TOOL_LABEL[codexOnly ? "codex" : cfg[r.id].tool] + ")").join(", ");
-    const prompt = [
-      "Eres el coordinador. Antes de crear trabajadores pregunta al usuario qué modelos priorizar: eficientes, normales o exigentes. Espera su respuesta y elige un modelo disponible por encargo según su preferencia.",
-      codexOnly ? "La sesión tmux ya tiene un panel PowerShell por trabajador en el orden de los roles. Descubre sus identificadores con tmux list-panes. Tras conocer la prioridad, inicia un codex interactivo con el modelo elegido en cada panel mediante tmux send-keys -l y Enter por separado. Asigna el rol y la tarea. Usa esos mismos paneles para comunicar cambios inmediatamente. Lee los resultados con capture-pane. Indica a cada trabajador que envíe dudas y entregas al panel del coordinador con send-keys. Consulta al usuario antes de cualquier acción que requiera confirmación y conserva los controles de permisos." :
-      "Crea un Agent Team real con un compañero por rol en un panel tmux. Usa SendMessage para encargos, cambios y entregas. Cada compañero te comunicará sus dudas o decisiones pendientes. Tú preguntas al usuario y transmites su respuesta. Respeta las aprobaciones de las herramientas.",
-      "Roles: " + roles + (mixed ? ". Para los roles Codex, el compañero del panel delega mediante MCP codex y continúa el mismo hilo con codex-reply." : ""),
-      goal.trim() ? "Objetivo: " + goal.trim() : "Pregunta también el objetivo al usuario.",
-    ].join(" ");
+    const prompt = coordinatorPrompt(codexOnly, mixed, roles, goal);
     const tool = codexOnly ? "codex" : "claude";
-    onLaunch([{ tool, model: pref("zinc.term.model." + tool, ""), prompt, label: "Equipo de IA", teamId, role: "coordinador", shared: true, mixed, workers: chosen.length }]);
+    onLaunch([{ tool, model: pref("zinc.term.model." + tool, ""), prompt, label: "Equipo de IA", teamId, shared: true, mixed, workers: chosen.map(r => r.name) }]);
     setOpen(false);
   };
   const org = organiser.data;
@@ -271,24 +262,6 @@ function theme(name: string): Record<string, string> {
 export default function Terminal({ active }: { active: boolean }) {
   const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
   const [cur, setCur] = useState(1);
-  const [board, setBoard] = useState("");
-  const hasTeam = tabs.some((tab) => tab.start && !tab.start.shared);
-  useEffect(() => {
-    if (!hasTeam) return;
-    let active = true;
-    async function readBoard() {
-      try {
-        const content = await app.platform.vaultRead(BOARD);
-        if (active) setBoard(content);
-      } catch {
-        if (active) setBoard("");
-      }
-    }
-    void readBoard();
-    const timer = setInterval(() => void readBoard(), 5000);
-    return () => { active = false; clearInterval(timer); };
-  }, [hasTeam]);
-  const launched = useRef(new Set<string>());
   const next = useRef(tabs.length + 1);
   const add = () => { const id = next.current++; setTabs((t) => [...t, { id, tool: null }]); setCur(id); };
   const team = (members: Start[]) => {
@@ -322,30 +295,13 @@ export default function Terminal({ active }: { active: boolean }) {
         <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
         <div className="ml-auto"><TeamButton onLaunch={team} /></div>
       </div>
-      {tabs.filter((t) => t.id === cur && t.start?.role === "coordinador").map(({ id, start }) => {
-        const deliveries = completedRoles(board, start!.teamId);
-        return deliveries.length > 0 && <p key={id} role="status" className="px-3 py-1 text-xs text-muted">
-          Entregas en el tablero: {ROLES.filter((role) => deliveries.includes(role.id)).map((role) => role.name).join(", ")}
-        </p>;
-      })}
-      {tabs.filter(t => t.id === cur && t.start && !t.start.assignment).map(t => {
-        const member = t.start!;
-        return teamTasks(board, member.teamId).filter(row => row.rol === member.role && !launched.current.has(member.teamId + "/" + row.id)).map(row =>
-          <Button key={row.id} size="sm" onClick={() => {
-            const key = member.teamId + "/" + row.id;
-            if (launched.current.has(key)) return;
-            launched.current.add(key);
-            team([{ ...member, assignment: row.id, effort: row.effort, label: row.tarea.slice(7, -3),
-              prompt: `Trabaja exclusivamente en la ficha ${JSON.stringify(row.tarea)} como ${row.rol} del equipo ${member.teamId}. Guarda el resultado y la evidencia en la ficha. Finaliza añadiendo al Tablero del equipo una línea literal: - zinc-fin ${member.teamId} ${row.id}` }]);
-          }}>Abrir {row.tarea.slice(7, -3)} · {row.effort} y compartir la salida al terminar</Button>);
-      })}
-      {tabs.map((t) => <TerminalPane delivered={!!t.start?.assignment && board.split(/\r?\n/).includes(`- zinc-fin ${t.start.teamId} ${t.start.assignment}`)} key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
+      {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
     </div>
   );
 }
 
-function TerminalPane({ active, first, start, onRunning, delivered }: { delivered: boolean; active: boolean; first: boolean; start?: Start; onRunning: (t: Tool | null) => void }) {
+function TerminalPane({ active, first, start, onRunning }: { active: boolean; first: boolean; start?: Start; onRunning: (t: Tool | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -353,46 +309,6 @@ function TerminalPane({ active, first, start, onRunning, delivered }: { delivere
   const [tool, setTool] = useState<Tool>(() => pref("zinc.term.tool", "claude") as Tool);
   const [model, setModel] = useState(() => pref(`zinc.term.model.${pref("zinc.term.tool", "claude")}`, ""));
   const [running, setRunning] = useState<Tool | null>(null);
-  const [output, setOutput] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(false);
-  function terminalOutput() {
-    const terminal = term.current;
-    if (!terminal) return;
-    const buffer = terminal.buffer.active;
-    const lines: string[] = [];
-    for (let i = Math.max(0, buffer.length - 200); i < buffer.length; i++) {
-      lines.push(buffer.getLine(i)?.translateToString(true) ?? "");
-    }
-    return lines.join("\n").trim().slice(-16000);
-  }
-  function previewOutput() {
-    setOutput((term.current?.getSelection() || terminalOutput() || "").slice(-16000));
-  }
-  const [deliveryAttempt, retryDelivery] = useState(0);
-  const [deliveryFailed, setDeliveryFailed] = useState(false);
-  useEffect(() => {
-    if (!delivered || !start?.assignment) return;
-    const snapshot = terminalOutput();
-    if (!snapshot) { setDeliveryFailed(true); return; }
-    const title = `Salida ${start.teamId} ${start.role} ${start.assignment}`;
-    const excerpt = snapshot.split(/\r?\n/).map(line => "    " + line).join("\n");
-    void app.platform.vaultWrite(`Notas/${title}.md`, `# ${title}\n\nFicha: ${start.label}\n\n${excerpt}\n`)
-      .then(() => setDeliveryFailed(false)).catch(error => { setDeliveryFailed(true); reportError(error); });
-  }, [delivered, start, deliveryAttempt]);
-  function retryOutput() {
-    retryDelivery(i => i + 1);
-  }
-  async function shareOutput() {
-    if (!start || !output?.trim() || sharing) return;
-    setSharing(true);
-    try {
-      const title = `Salida ${start.teamId} ${start.role} ${crypto.randomUUID()}`;
-      const excerpt = output.trim().split(/\r?\n/).map((line) => "    " + line).join("\n");
-      await app.platform.vaultWrite(`Notas/${title}.md`, `# ${title}\n\nSalida compartida de la terminal de ${start.label}.\n\n${excerpt}\n`);
-      setOutput(null);
-    } catch (error) { reportError(error); }
-    finally { setSharing(false); }
-  }
   const [scheme, setScheme] = useState(() => pref("zinc.term.theme", "zinc"));
   const schemeRef = useRef(scheme);
   const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
@@ -418,9 +334,9 @@ function TerminalPane({ active, first, start, onRunning, delivered }: { delivere
 
   const launch = async (which: Tool = tool, m: string = model, resume = false, prompt?: string) => {
     try {
-      let cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt, start?.effort);
+      let cmd = launchCommand(which, m, cwdRef.current ? await app.platform.vaultDir() : undefined, resume, prompt);
       if (start?.shared && prompt) {
-        cmd = sharedTeamCommand(start, which, m, prompt);
+        cmd = sharedTeamCommand(start, which, m, prompt, await app.platform.vaultDir());
       }
       if (pty.current === null) await spawn();
       await invoke("pty_write", { id: pty.current, data: `${cmd}\r` });
@@ -507,21 +423,79 @@ function TerminalPane({ active, first, start, onRunning, delivered }: { delivere
           <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
         </div>
       </div>
-      {start && start.role !== "coordinador" && <div className="px-3 py-1 border-b border-line">
-        {deliveryFailed && <Button size="sm" onClick={retryOutput}>Reintentar entrega de salida</Button>}
-        <Button size="sm" onClick={previewOutput}>Compartir salida con Coordinador</Button>
-      </div>}
-      <Modal open={output !== null} onClose={() => { if (!sharing) setOutput(null); }} title="Compartir salida con Coordinador">
-        <div className="flex flex-col gap-2">
-          <p className="text-xs text-muted">Revisa el texto antes de guardarlo en la bóveda. Quita datos privados y conserva la salida de esta entrega.</p>
-          <TextArea rows={10} aria-label="Salida de terminal" value={output ?? ""} readOnly={sharing} onChange={(event) => setOutput(event.target.value)} />
-          <Button size="sm" variant="primary" disabled={sharing || !output?.trim()} onClick={() => void shareOutput()}>Compartir</Button>
-        </div>
-      </Modal>
-      <div ref={host} className="flex-1 min-h-0" onMouseDown={() => term.current?.focus()} />
+      <div className="flex-1 min-h-0 flex">
+        <div ref={host} className="flex-1 min-h-0 min-w-0" onMouseDown={() => term.current?.focus()} />
+        {start?.shared && <TeamMailbox team={start.teamId} panes={teamPanes(start)} />}
+      </div>
       <div className="h-7 shrink-0 flex items-center gap-2 px-3 border-t border-line text-[11px] text-faint bg-bg">
-        {cwd ? <>Trabajando en <code className="text-muted">{cwd}</code>: la IA cambia el repositorio y sigue guardando notas y tareas en la bóveda. Revisa los cambios en GitHub → Cambios.</> : <>Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.</>}
+        {running && active && <AgentLimits tool={running} />}
+        <span className="min-w-0 truncate" title={cwd ?? undefined}>{cwd ? <>Trabajando en <code className="text-muted">{cwd}</code>: la IA cambia el repositorio y sigue guardando notas y tareas en la bóveda. Revisa los cambios en GitHub → Cambios.</> : <>Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.</>}</span>
       </div>
     </div>
+  );
+}
+
+/** Subscription use of this tab's agent (same source and numbers as Inicio's «Uso de IA»); nothing when the tab has no agent. */
+function AgentLimits({ tool }: { tool: Tool }) {
+  const data = useAiLimits();
+  const { five, week } = limitWindows(data, tool);
+  const part = (label: string, w: Win) => {
+    const u = usedNow(w);
+    return <span>{label} <span className={cx("tabular-nums", w ? (u >= 90 ? "text-danger" : u >= 70 ? "text-warn" : "text-muted") : "")}>{w ? `${u}%` : "—"}</span></span>;
+  };
+  return (
+    <span className="shrink-0 flex items-center gap-2 pr-2 mr-1 border-r border-line" title={`Uso de tu suscripción de ${TOOL_LABEL[tool]}`}>
+      {part("5 h", five)}{part("Semana", week)}
+    </span>
+  );
+}
+
+/**
+ * psmux pane of each role the dispatcher writes to: the coordinator in pane 0 and, in Codex teams, each worker in
+ * the order of the roles. Claude teammates run in-process with no pane: SendMessage already reaches them.
+ */
+export const teamPanes = (start: Pick<Start, "tool" | "workers">): Record<string, number> =>
+  Object.fromEntries([["Coordinador", 0], ...(start.tool === "codex" ? (start.workers ?? []).map((w, i) => [w, i + 1]) : [])]);
+
+/**
+ * The team's mailbox (`.zinc/equipo/<id>/buzon.jsonl`), newest first; it reloads when the watcher sees it change.
+ * Each reload also runs the dispatcher: a message whose recipient is «libre» goes straight into its pane.
+ */
+function TeamMailbox({ team, panes }: { team: string; panes: Record<string, number> }) {
+  const [msgs, setMsgs] = useState<Mensaje[]>([]);
+  const delivered = useRef<Delivered>({});
+  const panesRef = useRef(panes);
+  useEffect(() => {
+    const dispatch = (log: Mensaje[]) => {
+      const before = { ...delivered.current };
+      for (const m of nextDeliveries(log, panesRef.current, delivered.current)) {
+        // Session not up or psmux missing: undo, so the message goes out on a later change.
+        void invoke("team_deliver", { team, pane: panesRef.current[m.para], text: deliveryText(m) }).catch(() => {
+          const was = before[m.para];
+          if (was) delivered.current[m.para] = was; else delete delivered.current[m.para];
+        });
+      }
+    };
+    const load = () => void invoke<Mensaje[]>("team_mailbox", { team }).then((log) => { setMsgs(log); dispatch(log); }).catch(reportError);
+    load();
+    const stop = listen<string>("buzon-changed", (e) => { if (e.payload === team) load(); });
+    return () => { void stop.then((f) => f()); };
+  }, [team]);
+  const cli = useData(() => invoke<boolean>("team_cli"), []);
+  const shown = msgs.filter((m) => m.tipo !== "estado").reverse();
+  return (
+    <aside aria-label="Buzón del equipo" className="w-72 shrink-0 flex flex-col min-h-0 border-l border-line bg-bg">
+      <h2 className="h-8 shrink-0 flex items-center px-3 text-xs font-medium text-fg border-b border-line">Buzón del equipo</h2>
+      {cli.data === false && <p role="status" className="px-3 py-1.5 text-[11px] text-warn border-b border-line">Avisos de libre desactivados: falta zinc-equipo.</p>}
+      <ol className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2 text-[11px]">
+        {shown.length ? shown.map((m) => (
+          <li key={m.id} className="rounded-z bg-surface p-2">
+            <div className="text-faint">{m.de} → {m.para} · {m.tipo} · {new Date(m.ts).toLocaleTimeString()}</div>
+            <div className="text-fg whitespace-pre-wrap break-words">{m.texto}</div>
+            {m.ficha && <code className="text-muted break-all">{m.ficha}</code>}
+          </li>
+        )) : <li className="text-faint">Aún no hay mensajes. Las IAs escriben aquí con <code>zinc-equipo enviar</code>.</li>}
+      </ol>
+    </aside>
   );
 }

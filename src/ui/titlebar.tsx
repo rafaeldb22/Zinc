@@ -46,7 +46,7 @@ export function TitleBar() {
       <IconButton icon={ChevronRight} label="Adelante (Alt+→)" disabled={!forward.length} onClick={goForward} className="h-6 w-6" />
       <div data-tauri-drag-region className="flex-1 h-full flex items-center justify-center">
         <button type="button" onClick={() => setPalette(true)}
-          className="z-press flex items-center gap-2 h-6 w-[min(420px,42vw)] px-2.5 rounded-md bg-surface/70 border border-line text-faint text-[12px] hover:text-muted hover:border-accent/50">
+          className="z-press flex items-center gap-2 h-6 w-[min(420px,42vw)] px-2.5 rounded-full bg-surface/70 border border-line-control text-faint text-[12px] hover:text-muted hover:border-accent/50">
           <Search size={13} strokeWidth={1.75} aria-hidden /> Buscar o ejecutar un comando
           <kbd className="ml-auto text-[10.5px]">Ctrl K</kbd>
         </button>

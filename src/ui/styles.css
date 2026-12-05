@@ -2,28 +2,31 @@
 @import "katex/dist/katex.min.css";
 
 /* Design tokens. Every colour in the UI comes from here; components never hardcode hex values. */
+/* Astrocortex: black, translucent hairlines, white accent (colour is left for data). */
 :root, [data-theme="dark"] {
-  /* Obsidian-like dark palette */
-  --z-bg: #1e1e1e;
-  --z-sidebar: #262626;
-  --z-titlebar: #202020;
-  --z-surface: #2a2a2a;
-  --z-surface-2: #363636;
-  --z-border: #363636;
-  --z-fg: #dadada;
-  --z-muted: #a3a3a3;
-  --z-faint: #6f6f6f;
-  --z-accent: #8a5cf5;
-  --z-accent-fg: #ffffff;
-  --z-danger: #fb464c;
-  --z-warn: #e0ac00;
-  --z-ok: #44cf6e;
-  --z-graph-bg: #1e1e1e;
-  --z-selection: rgba(138, 92, 245, 0.28);
-  --z-term-bg: #191919;
+  --z-bg: #050507;
+  --z-sidebar: #0b0b10;
+  --z-titlebar: #050507;
+  --z-surface: #121216;
+  --z-surface-2: #1d1d23;
+  --z-border: rgba(255, 255, 255, 0.1);
+  --z-border-control: #74747c; /* controls need 3:1 (WCAG 1.4.11); cards keep the faint --z-border */
+  --z-fg: #f2f2f2;
+  --z-muted: #8f8f96;
+  --z-faint: #84848c;
+  --z-accent: #ffffff;
+  --z-accent-fg: #050507;
+  --z-danger: #ff6b70;
+  --z-warn: #f0b429;
+  --z-ok: #4fd67d;
+  --z-graph-bg: #050507;
+  --z-selection: rgba(255, 255, 255, 0.2);
+  --z-term-bg: #050507;
   color-scheme: dark;
 }
+
 [data-theme="light"] {
+  --z-border-control: #8a8a8a;
   --z-bg: #ffffff;
   --z-sidebar: #f6f6f6;
   --z-titlebar: #ececec;
@@ -36,7 +39,7 @@
   --z-accent: #7b4fe6;
   --z-accent-fg: #ffffff;
   --z-danger: #e93147;
-  --z-warn: #c28a00;
+  --z-warn: #9a6b00;
   --z-ok: #08b94e;
   --z-graph-bg: #ffffff;
   --z-selection: rgba(123, 79, 230, 0.18);
@@ -51,6 +54,7 @@
   --color-surface: var(--z-surface);
   --color-surface-2: var(--z-surface-2);
   --color-line: var(--z-border);
+  --color-line-control: var(--z-border-control);
   --color-fg: var(--z-fg);
   --color-muted: var(--z-muted);
   --color-faint: var(--z-faint);
@@ -61,7 +65,7 @@
   --color-ok: var(--z-ok);
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --radius-z: 6px;
+  --radius-z: 12px;
 }
 
 html, body, #root { height: 100%; }

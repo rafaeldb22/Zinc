@@ -15,6 +15,9 @@ export interface Platform {
   pickSave(defaultName: string, extension: string): Promise<string | null>;
   revokeFolder(path: string): Promise<void>;
   setResident(on: boolean): Promise<void>;
+  /** Keep Windows awake while an AI terminal is working; `openPowerOptions` lets the user set the lid action. */
+  setKeepAwake(on: boolean): Promise<void>;
+  openPowerOptions(): Promise<void>;
   backupList(dir: string | null): Promise<DirEntry[]>;
   backupDelete(path: string): Promise<void>;
   importFile(src: string): Promise<ImportedFile>;
@@ -57,6 +60,8 @@ export const tauriPlatform: Platform = {
   pickSave: (defaultName, extension) => invoke("pick_save", { defaultName, extension }),
   revokeFolder: (path) => invoke("revoke_folder", { path }),
   setResident: (on) => invoke("set_resident", { on }),
+  setKeepAwake: (on) => invoke("set_keep_awake", { on }),
+  openPowerOptions: () => invoke("open_power_options"),
   backupList: (dir) => invoke("backup_list", { dir }),
   backupDelete: (path) => invoke("backup_delete", { path }),
   importFile: (src) => invoke("file_import", { src }),

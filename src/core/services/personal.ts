@@ -2,24 +2,29 @@
 import type { Db } from "../db/types";
 import { bus } from "../bus";
 import { ref } from "../refs";
-import { nowIso, uid } from "../util";
+import { addDays, nowIso, uid } from "../util";
 import { audit, type Actor } from "./audit";
 import { indexItem } from "./search";
 
 // ---------- journal ----------
-export interface JournalEntry { date: string; content: string; ai_draft: string | null; created_at: string; updated_at: string }
+export interface JournalEntry { date: string; content: string; ai_draft: string | null; mood: number | null; mood_pm: number | null; content_pm: string; emotions: string; created_at: string; updated_at: string }
 
 export async function getJournal(db: Db, date: string) {
   const [e] = await db.query<JournalEntry>("SELECT * FROM journal_entries WHERE date = ?", [date]);
   return e;
 }
-export async function saveJournal(db: Db, date: string, content: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Fecha inválida");
-  const now = nowIso();
+export type Part = "am" | "pm";
+const COL = { am: { text: "content", mood: "mood" }, pm: { text: "content_pm", mood: "mood_pm" } } as const; // fixed column names, never user input
+const checkDate = (date: string) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Fecha inválida"); };
+export async function saveJournal(db: Db, date: string, content: string, part: Part = "am") {
+  checkDate(date);
+  const now = nowIso(), c = COL[part].text;
   await db.execute(
-    "INSERT INTO journal_entries(date, content, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
+    `INSERT INTO journal_entries(date, ${c}, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET ${c} = excluded.${c}, updated_at = excluded.updated_at`,
     [date, content, now, now]);
-  await indexItem(db, ref("journal", date), "journal", `Diario ${date}`, content);
+  const e = (await getJournal(db, date))!;
+  await indexItem(db, ref("journal", date), "journal", `Diario ${date}`, `${e.content}
+${e.content_pm}`.trim());
   bus.emit("journal");
 }
 /** AI drafts are stored apart from what the user wrote and never merged silently. */
@@ -29,6 +34,58 @@ export async function saveJournalDraft(db: Db, date: string, draft: string | nul
     "INSERT INTO journal_entries(date, ai_draft, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET ai_draft = excluded.ai_draft, updated_at = excluded.updated_at",
     [date, draft, now, now]);
   bus.emit("journal");
+}
+export const MOODS = ["Muy bajo", "Bajo", "Normal", "Bien", "Muy bien"] as const;
+export const EMOTIONS = ["tranquilo", "contento", "agradecido", "cansado", "estresado", "triste", "enfadado"] as const;
+export async function saveMood(db: Db, date: string, mood: number | null, part: Part = "am") {
+  checkDate(date);
+  if (mood !== null && !(Number.isInteger(mood) && mood >= 1 && mood <= 5)) throw new Error("Ánimo inválido");
+  const now = nowIso(), c = COL[part].mood;
+  await db.execute(
+    `INSERT INTO journal_entries(date, ${c}, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET ${c} = excluded.${c}, updated_at = excluded.updated_at`,
+    [date, mood, now, now]);
+  bus.emit("journal");
+}
+export const emotionsOf = (e?: Pick<JournalEntry, "emotions">): string[] => { try { const v = JSON.parse(e?.emotions ?? "[]"); return Array.isArray(v) ? v.filter((x) => (EMOTIONS as readonly string[]).includes(x)) : []; } catch { return []; } };
+export async function saveEmotions(db: Db, date: string, emotions: string[]) {
+  checkDate(date);
+  const ok = EMOTIONS.filter((x) => emotions.includes(x)); // fixed set, fixed order, no duplicates
+  const now = nowIso();
+  await db.execute(
+    "INSERT INTO journal_entries(date, emotions, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET emotions = excluded.emotions, updated_at = excluded.updated_at",
+    [date, JSON.stringify(ok), now, now]);
+  bus.emit("journal");
+}
+/** Mood of each of the last `n` days ending `today` (mean of morning and afternoon), null when not recorded. */
+export function moodSeries(entries: JournalEntry[], today: string, n = 30): { date: string; mood: number | null }[] {
+  const by = new Map(entries.map((e) => [e.date, e]));
+  return Array.from({ length: n }, (_, i) => {
+    const date = addDays(today, i - n + 1), e = by.get(date);
+    const m = [e?.mood, e?.mood_pm].filter((x): x is number => typeof x === "number");
+    return { date, mood: m.length ? m.reduce((a, b) => a + b, 0) / m.length : null };
+  });
+}
+/** Most frequent emotions over the entries (ties by the fixed order). */
+export function topEmotions(entries: JournalEntry[], max = 3): { emotion: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const e of entries) for (const x of emotionsOf(e)) n.set(x, (n.get(x) ?? 0) + 1);
+  return EMOTIONS.filter((x) => n.has(x)).map((emotion) => ({ emotion, count: n.get(emotion)! })).sort((a, b) => b.count - a.count).slice(0, max);
+}
+/** A day counts when the user wrote something or set a mood (an AI draft alone does not). */
+export const hasEntry = (e: JournalEntry) => !!(e.content.trim() || e.content_pm.trim()) || e.mood !== null || e.mood_pm !== null || emotionsOf(e).length > 0;
+/**
+ * Consecutive local days with an entry ending today; if today is still empty the streak that ends yesterday stays alive.
+ * Works on YYYY-MM-DD strings, so time zones and DST never shift a day.
+ */
+export function streak(days: Iterable<string>, today: string): number {
+  const set = new Set(days);
+  let d = set.has(today) ? today : addDays(today, -1), n = 0;
+  while (set.has(d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+export async function journalStreak(db: Db, today: string) {
+  const rows = await db.query<JournalEntry>("SELECT * FROM journal_entries WHERE date <= ? ORDER BY date DESC LIMIT 400", [today]);
+  return streak(rows.filter(hasEntry).map((e) => e.date), today);
 }
 export async function journalRange(db: Db, from: string, to: string) {
   return db.query<JournalEntry>("SELECT * FROM journal_entries WHERE date BETWEEN ? AND ? ORDER BY date", [from, to]);

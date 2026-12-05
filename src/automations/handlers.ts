@@ -119,7 +119,7 @@ export async function weeklyReview(ctx: AutomationContext): Promise<AutomationOu
     return `- ${g.title}: ${p === null ? "sin métrica registrada" : `${Math.round(p * 100)} %`}`;
   }));
   const inactive = (await projectsNeedingAttention(db, 14)).map((a) => `- ${a.project.name}: ${a.reason}`);
-  const journal = await journalRange(db, weekAgo, today);
+  const journal = (await journalRange(db, weekAgo, today)).map((j) => ({ ...j, content: `${j.content} ${j.content_pm}`.trim() })).filter((j) => j.content); // mood-only days have no text
   const md = [
     `## Revisión semanal · ${weekAgo} → ${today}`,
     `### Progreso`, `- ${done.length} tarea(s) completada(s) esta semana`,

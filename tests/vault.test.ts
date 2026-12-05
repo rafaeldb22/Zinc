@@ -145,15 +145,9 @@ describe("terminal launch command", () => {
     expect(launchCommand("codex", "", undefined, true)).toBe("codex resume --no-daemon");
   });
   it("passes an AI team member's opening message as one literal PowerShell argument", async () => {
-    const { launchCommand, psQuote, teamPrompt } = await import("../src/ui/views/Terminal");
+    const { launchCommand, psQuote } = await import("../src/ui/views/Terminal");
     expect(psQuote("it's ‘x’\n$env:A")).toBe("'it''s ''x'' $env:A'");
     expect(launchCommand("codex", "", undefined, false, "hola")).toBe("codex --no-daemon 'hola'");
     expect(launchCommand("claude", "", undefined, false, "hola")).toBe("claude --settings $env:ZINC_CLAUDE_SETTINGS 'hola'");
-    const p = teamPrompt("programador", "", ["Coordinador (Claude Code)", "Programador (Claude Code)"], "equipo-prueba");
-    expect(p).toContain("PROGRAMADOR");
-    expect(p).toContain("Tablero del equipo");
-    expect(p).toContain("equipo-prueba");
-    expect(p).toContain("salida pertinente de tu terminal");
-    expect(p).not.toMatch(/[\r\n]/);
   });
 });

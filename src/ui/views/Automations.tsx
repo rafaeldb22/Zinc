@@ -3,6 +3,7 @@ import { Workflow, Play, ChevronDown, ChevronRight } from "lucide-react";
 import { app } from "../../app";
 import { listAutomations, updateAutomation, runAutomation, runHistory, type Automation, type Schedule } from "../../automations/engine";
 import { useData } from "../hooks";
+import { isPrincipal } from "../../core/stateSync";
 import { reportError, useUi } from "../store";
 import { Badge, Button, Empty, Header, Input, Markdown, Select, Toggle, fmtDate, relTime } from "../kit";
 
@@ -20,10 +21,16 @@ const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "
 
 export default function Automations() {
   const list = useData(() => listAutomations(app.db), ["automations"]);
+  const principal = useData(() => isPrincipal(app.db), ["settings"]);
   return (
     <div className="flex flex-col h-full min-h-0">
       <Header title="Automatizaciones" sub="Se ejecutan en este equipo mientras Zinc está abierto (o en la bandeja). Al abrir Zinc se recuperan las ejecuciones perdidas recientes." />
       <div className="flex-1 overflow-auto p-4 space-y-2 max-w-4xl">
+        {principal.data === false && (
+          <p role="status" className="rounded-z border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
+            Este equipo no es el principal: aquí las automatizaciones no se ejecutan solas (sí con «Ejecutar ahora»). Se ejecutan en tu equipo principal; puedes cambiarlo en Configuración → Sincronización.
+          </p>
+        )}
         {!list.data?.length ? <Empty icon={Workflow} title="Sin automatizaciones" /> : list.data.map((a) => <AutomationCard key={a.id} a={a} />)}
       </div>
     </div>
@@ -64,6 +71,7 @@ function AutomationCard({ a }: { a: Automation }) {
             </label>
             {s.type === "weekly" && <label className="flex flex-col gap-1 text-muted">Día<Select value={s.day} className="w-32" onChange={(e) => upd({ schedule: { ...s, day: Number(e.target.value) } })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</Select></label>}
             {(s.type === "daily" || s.type === "weekly") && <label className="flex flex-col gap-1 text-muted">Hora<Input type="time" value={s.time} className="w-28" onChange={(e) => e.target.value && upd({ schedule: { ...s, time: e.target.value } })} /></label>}
+            {s.type === "daily" && <Toggle checked={!!s.night} onChange={(v) => upd({ schedule: { ...s, night: v } })} label={<span title="Si Zinc estaba cerrado a su hora, no se recupera al abrirlo">Solo de noche</span>} />}
             {s.type === "interval" && <label className="flex flex-col gap-1 text-muted">Minutos<Input type="number" min={5} defaultValue={s.minutes} className="w-24" onBlur={(e) => upd({ schedule: { type: "interval", minutes: Math.max(5, Number(e.target.value) || 60) } })} /></label>}
             <Toggle checked={!!a.allow_ai} onChange={(v) => upd({ allowAi: v })} label="Permitir IA" />
             {!!a.allow_ai && <label className="flex flex-col gap-1 text-muted">Presupuesto por ejecución (USD)<Input type="number" min={0} step={0.01} defaultValue={a.budget_usd} className="w-28" onBlur={(e) => upd({ budgetUsd: Math.max(0, Number(e.target.value) || 0) })} /></label>}

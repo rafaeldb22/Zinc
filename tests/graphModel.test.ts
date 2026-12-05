@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS, shortLabel, hiddenLabels, comfortRatio } from "../src/ui/graphModel";
+import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS, shortLabel, hiddenLabels, comfortRatio, separateNodes, minGap, universeGroupOf, universeLayout, UNIVERSE_PALETTE, inLabelView, MAX_LABEL_RADIUS } from "../src/ui/graphModel";
 import Graph from "graphology";
 import type { GraphData, GraphNode } from "../src/core/services/graph";
 
@@ -102,5 +102,129 @@ describe("graph levels, names and spacing", () => {
   it("zooms in on big graphs only", () => {
     expect(comfortRatio(10, 1000, 800)).toBe(1);
     expect(comfortRatio(2000, 1000, 800)).toBeLessThan(0.5);
+  });
+});
+
+describe("minimum node separation", () => {
+  const dist = (g: Graph, a: string, b: string) => Math.hypot(g.getNodeAttribute(a, "x") - g.getNodeAttribute(b, "x"), g.getNodeAttribute(a, "y") - g.getNodeAttribute(b, "y"));
+  // Worst pair as a fraction of the required gap, measured in screen pixels (positions rescaled to a 700 px viewport).
+  const worstRatio = (g: Graph, viewport = 700) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    g.forEachNode((_k, a) => { x0 = Math.min(x0, a.x); x1 = Math.max(x1, a.x); y0 = Math.min(y0, a.y); y1 = Math.max(y1, a.y); });
+    const upp = Math.max(x1 - x0, y1 - y0, 100) / (viewport - 120), gap = minGap(g.order), ks = g.nodes();
+    let worst = Infinity;
+    for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+      worst = Math.min(worst, dist(g, ks[i]!, ks[j]!) / upp / (gap * (g.getNodeAttribute(ks[i]!, "size") + g.getNodeAttribute(ks[j]!, "size"))));
+    }
+    return worst;
+  };
+  const noOverlap = (g: Graph, viewport = 700) => worstRatio(g, viewport) >= 0.99;
+
+  it("separates two nodes saved at the same spot", () => {
+    const g = buildGraph({ data: { nodes: [node("a", "A", "note", { x: 3, y: 3 }), node("b", "B", "note", { x: 3, y: 3 })], edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    expect(noOverlap(g)).toBe(true);
+  });
+
+  it("leaves no overlaps in a 2000-node graph full of duplicate positions", () => {
+    const nodes = Array.from({ length: 2000 }, (_, i) => node(`n${i}`, `N${i}`, "note", { x: (i % 40) * 3, y: Math.floor((i % 400) / 40) * 3 }));
+    // Dense: 2000 circles of ~10 px only fit a screen this big, so the test measures a 4000 px view.
+    const g = buildGraph({ data: { nodes, edges: [] }, settings: DEFAULT_GRAPH_SETTINGS, viewportPx: 4000 });
+    expect(worstRatio(g, 4000)).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it("does not move nodes that already have room", () => {
+    const g = new Graph();
+    g.addNode("a", { x: 0, y: 0, size: 5 }); g.addNode("b", { x: 100, y: 0, size: 5 }); g.addNode("c", { x: 0, y: 100, size: 5 });
+    separateNodes(g);
+    expect([g.getNodeAttribute("a", "x"), g.getNodeAttribute("b", "x"), g.getNodeAttribute("c", "y")]).toEqual([0, 100, 100]);
+  });
+
+  it("keeps pinned nodes in place and moves the other one", () => {
+    const g = new Graph();
+    g.addNode("p", { x: 1, y: 1, size: 5, fixed: true }); g.addNode("q", { x: 1, y: 1, size: 5 }); g.addNode("r", { x: 2, y: 1, size: 5 });
+    separateNodes(g);
+    expect([g.getNodeAttribute("p", "x"), g.getNodeAttribute("p", "y")]).toEqual([1, 1]);
+    expect(noOverlap(g)).toBe(true);
+  });
+
+  it("keeps the gap in screen pixels when positions span thousands of units", () => {
+    const nodes = Array.from({ length: 300 }, (_, i) => node(`n${i}`, `N${i}`, "note", { x: ((i * 37) % 41) * 37 - 750, y: ((i * 53) % 41) * 37 - 750 }));
+    const g = buildGraph({ data: { nodes, edges: [] }, settings: DEFAULT_GRAPH_SETTINGS, viewportPx: 700 });
+    expect(g.nodes().some((k) => Math.abs(g.getNodeAttribute(k, "x")) > 700)).toBe(true); // still thousands of units wide
+    expect(worstRatio(g)).toBeGreaterThanOrEqual(0.97); // 3 % slack: the extent can still grow a little after the last pass
+  });
+
+  it("separates 2000 nodes piled on one point quickly", () => {
+    const nodes = Array.from({ length: 2000 }, (_, i) => node(`n${i}`, `N${i}`, "note", { x: 0, y: 0 }));
+    const t = performance.now();
+    const g = buildGraph({ data: { nodes, edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    expect(performance.now() - t).toBeLessThan(1500);
+    expect(new Set(g.mapNodes((_k, a) => `${a.x},${a.y}`)).size).toBe(2000);
+  });
+
+  it("grows the gap with the node count, with a cap", () => {
+    expect(minGap(1000)).toBeGreaterThan(minGap(10));
+    expect(minGap(1e9)).toBe(2);
+  });
+});
+
+describe("universo 3D", () => {
+  it("agrupa por carpeta de primer nivel o por proyecto", () => {
+    expect(universeGroupOf({ folder: "Uni/Mates" }, "folder")).toBe("Uni");
+    expect(universeGroupOf({ folder: "" }, "folder")).toBe("Sin carpeta");
+    const names = new Map([["p1", "Zinc"]]);
+    expect(universeGroupOf({ projectId: "p1" }, "project", names)).toBe("Zinc");
+    expect(universeGroupOf({ type0: "project", label: "Xenon", projectId: "p2" }, "project", names)).toBe("Xenon");
+    expect(universeGroupOf({ projectId: null }, "project", names)).toBe("Sin proyecto");
+  });
+
+  it("cada carpeta es una nube propia: todas las notas colocadas, nubes sin solaparse, determinista", () => {
+    const folders = ["Notas", "Tareas", "Proyectos", "Uni/Mates", "Uni/Física", "Diario"];
+    const nodes = Array.from({ length: 2000 }, (_, i) => node(`doc:${i}`, `Nota ${i}`, "note", { folder: folders[i % 7 === 0 ? 0 : i % folders.length]! }));
+    const edges = Array.from({ length: 3000 }, (_, i) => edge(`doc:${i % 2000}`, `doc:${(i * 7 + 1) % 2000}`)).filter((e) => e.source !== e.target);
+    const g = buildGraph({ data: { nodes, edges }, settings: DEFAULT_GRAPH_SETTINGS });
+    const t0 = performance.now();
+    const a = universeLayout(g, "folder");
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(a.groups.map((x) => x.key).sort()).toEqual(["Diario", "Notas", "Proyectos", "Tareas", "Uni"]);
+    expect(a.groups[0]!.key).toBe("Notas"); // biggest first, first colour
+    expect(a.groups[0]!.color).toBe(UNIVERSE_PALETTE[0]);
+    expect(a.groups.reduce((s, x) => s + x.count, 0)).toBe(g.order);
+    expect(a.pos.size).toBe(g.order);
+    for (const [k, p] of a.pos) {
+      const gr = a.groups.find((x) => x.key === a.group.get(k))!;
+      expect(Math.hypot(p[0] - gr.center[0], p[1] - gr.center[1], p[2] - gr.center[2])).toBeLessThanOrEqual(gr.radius + 1e-6);
+      expect(p.every(Number.isFinite)).toBe(true);
+    }
+    for (const x of a.groups) for (const y of a.groups) if (x !== y) expect(Math.hypot(x.center[0] - y.center[0], x.center[1] - y.center[1], x.center[2] - y.center[2])).toBeGreaterThanOrEqual(x.radius + y.radius);
+    expect([...universeLayout(g, "folder").pos.get("doc:5")!]).toEqual([...a.pos.get("doc:5")!]);
+  });
+
+  it("dentro de una nube las notas no se pisan y un solo grupo queda en el centro", () => {
+    const g = buildGraph({ data: { nodes: Array.from({ length: 300 }, (_, i) => node(`doc:${i}`, `N${i}`)), edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    const { pos, groups } = universeLayout(g, "folder");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.center).toEqual([0, 0, 0]);
+    const ps = [...pos.entries()];
+    let close = 0;
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+      const [ka, a] = ps[i]!, [kb, b] = ps[j]!;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < (g.getNodeAttribute(ka, "size") as number) + (g.getNodeAttribute(kb, "size") as number)) close++;
+    }
+    expect(close).toBe(0);
+  });
+});
+
+describe("etiquetas con la cámara 3D pegada a un nodo", () => {
+  it("descarta lo que cae fuera de la vista y acota el radio, así hiddenLabels no se congela", () => {
+    expect(inLabelView(5e6, 3e6, 1200, 800)).toBe(false);
+    expect(inLabelView(-250, 400, 1200, 800)).toBe(true);
+    // Un nodo casi encima de la cámara: radio enorme, centro dentro de la vista.
+    const raw = [{ key: "cerca", x: 600, y: 400, size: 4e6 }, ...Array.from({ length: 500 }, (_, i) => ({ key: `n${i}`, x: (i * 37) % 1200, y: (i * 53) % 800, size: 6 })), { key: "lejos", x: -9e6, y: 2e6, size: 9e5 }];
+    const items = raw.filter((r) => inLabelView(r.x, r.y, 1200, 800)).map((r) => ({ ...r, size: Math.min(MAX_LABEL_RADIUS, r.size), width: 60, label: true }));
+    expect(items.some((i) => i.key === "lejos")).toBe(false);
+    const t0 = performance.now();
+    hiddenLabels(items);
+    expect(performance.now() - t0).toBeLessThan(200);
   });
 });

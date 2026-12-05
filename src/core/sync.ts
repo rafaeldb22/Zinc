@@ -3,8 +3,12 @@
 // so devices find each other on the same network only (like SyncTrayzor with local discovery).
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir, join } from "@tauri-apps/api/path";
+import type { Db } from "./db/types";
+import { exportIfChanged, importPeer, keepMine, markSynced, plan, tauriStateStore, type Manifest, type StateStore } from "./stateSync";
 
 export const FOLDER_ID = "zinc-vault";
+export const FILES_FOLDER = "zinc-files";
+export const STATE_FOLDER = "zinc-state";
 /**
  * Optional: Claude Code and Codex conversations, so a chat started on one computer can be resumed on the
  * other. Only the conversation folders: credentials (`.credentials.json`, `auth.json`), settings and Codex's
@@ -46,15 +50,27 @@ export async function configureSync(vaultDir: string) {
   if (folders.some((f) => f.id === "default")) await api("DELETE", "/rest/config/folders/default");
   const shareWith = [...new Set([myID, ...devices.map((d) => d.deviceID)])].map((deviceID) => ({ deviceID }));
   await putFolder(FOLDER_ID, "Zinc", vaultDir, shareWith);
+  // The rest of «todo Zinc»: the library (content-addressed, so never in conflict) and the database snapshots.
+  const dirs = await invoke<{ state: string; files: string }>("state_dirs");
+  await putFolder(FILES_FOLDER, "Zinc · biblioteca", dirs.files, shareWith);
+  await putFolder(STATE_FOLDER, "Zinc · datos", dirs.state, shareWith, false); // pre-restore copies already keep the replaced DB
   // Chat folders, when enabled, follow the same device list.
   for (const f of CHAT_FOLDERS) if (folders.some((x) => x.id === f.id)) await putFolder(f.id, f.label, await join(await homeDir(), ...f.rel), shareWith);
   return myID;
 }
 
-function putFolder(id: string, label: string, path: string, devices: { deviceID: string }[]) {
+/** At start-up: the full setup only once this computer is paired (otherwise Settings and addDevice do it). */
+export async function configureIfPaired(vaultDir: string) {
+  await waitReady();
+  const { myID } = await api<{ myID: string }>("GET", "/rest/system/status");
+  const devices = await api<{ deviceID: string }[]>("GET", "/rest/config/devices");
+  if (devices.some((d) => d.deviceID !== myID)) await configureSync(vaultDir);
+}
+
+function putFolder(id: string, label: string, path: string, devices: { deviceID: string }[], keepVersions = true) {
   return api("PUT", `/rest/config/folders/${id}`, {
     id, label, path, type: "sendreceive", fsWatcherEnabled: true, rescanIntervalS: 3600, devices,
-    versioning: { type: "trashcan", params: { cleanoutDays: "14" } }, // deleted/overwritten files are kept 14 days
+    versioning: keepVersions ? { type: "trashcan", params: { cleanoutDays: "14" } } : { type: "" }, // deleted/overwritten files are kept 14 days
   });
 }
 
@@ -130,4 +146,74 @@ export async function addDevice(vaultDir: string, id: string, name: string) {
 export async function removeDevice(vaultDir: string, id: string) {
   await api("DELETE", `/rest/config/devices/${id}`);
   await configureSync(vaultDir);
+}
+
+// ---------- «Sincronizar ahora»: the database and the library (see core/stateSync.ts) ----------
+
+/** Asks Syncthing to look for changes now instead of waiting for its watcher. */
+export async function scanFolders(folders: string[]) {
+  for (const f of folders) await api("POST", `/rest/db/scan?folder=${f}`).catch(() => {}); // a folder not configured yet is skipped
+}
+
+/**
+ * Waits until Syncthing has nothing left to receive in `folders`. Importing with the vault half-arrived
+ * would make the boot scan drop rows whose .md has not come yet (and their milestones, tags, positions).
+ */
+export async function waitIdle(folders: string[], timeoutMs = 60_000, onProgress?: (need: number) => void, pollMs = 1000) {
+  const end = Date.now() + timeoutMs;
+  let idleReads = 0;
+  for (;;) {
+    const st = await Promise.all(folders.map((f) => api<{ state: string; needFiles: number }>("GET", `/rest/db/status?folder=${f}`)));
+    const need = st.reduce((n, s) => n + s.needFiles, 0);
+    // Two idle reads in a row: a scan requested just before may not have started yet on the first one.
+    if (need === 0 && st.every((s) => s.state === "idle")) { if (++idleReads >= 2) return; } else { idleReads = 0; onProgress?.(need); }
+    if (Date.now() > end) throw new Error(need ? `Aún faltan ${need} archivos por llegar del otro equipo. Vuelve a intentarlo en un momento.` : "Syncthing sigue ocupado. Vuelve a intentarlo en un momento.");
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
+async function me(): Promise<{ id: string; name: string; peers: { id: string; name: string }[] }> {
+  const { myID } = await api<{ myID: string }>("GET", "/rest/system/status");
+  const devices = await api<{ deviceID: string; name: string }[]>("GET", "/rest/config/devices");
+  return {
+    id: myID, name: devices.find((d) => d.deviceID === myID)?.name || "Este equipo",
+    peers: devices.filter((d) => d.deviceID !== myID).map((d) => ({ id: d.deviceID, name: d.name || d.deviceID.slice(0, 7) })),
+  };
+}
+
+export type SyncResult =
+  | { kind: "no-peer" } | { kind: "up-to-date" } | { kind: "exported" } | { kind: "imported"; from: string }
+  | { kind: "conflict"; peer: Manifest };
+
+/** The button. «imported» means the caller must reload the app; «conflict» asks the user (then resolveConflict). */
+export async function syncNow(db: Db, onProgress?: (need: number) => void, store: StateStore = tauriStateStore): Promise<SyncResult> {
+  const self = await me();
+  if (!self.peers.length) return { kind: "no-peer" };
+  await scanFolders([FOLDER_ID, FILES_FOLDER, STATE_FOLDER]);
+  await waitIdle([FOLDER_ID, FILES_FOLDER, STATE_FOLDER], 60_000, onProgress);
+  const plans = await Promise.all(self.peers.map((p) => plan(db, store, p.id)));
+  const conflict = plans.find((p) => p.decision === "conflict");
+  if (conflict) return { kind: "conflict", peer: conflict.peer! };
+  const take = plans.find((p) => p.decision === "import");
+  if (take) { await importPeer(db, store, take.peer!); return { kind: "imported", from: take.peer!.name }; }
+  const sent = await exportIfChanged(db, store, self);
+  if (sent) await scanFolders([STATE_FOLDER]);
+  await markSynced(db);
+  return { kind: sent ? "exported" : "up-to-date" };
+}
+
+/** «Este equipo» keeps its data (and publishes it); «el otro» replaces it (the caller reloads). */
+export async function resolveConflict(db: Db, peer: Manifest, keep: "mine" | "theirs", store: StateStore = tauriStateStore) {
+  if (keep === "theirs") return importPeer(db, store, peer);
+  await keepMine(db, store, await me(), peer);
+  await scanFolders([STATE_FOLDER]);
+}
+
+/** Every 15 min and on close: publish this computer's data if it changed. Never imports. Quiet when unpaired. */
+export async function autoExport(db: Db, store: StateStore = tauriStateStore): Promise<boolean> {
+  const self = await me();
+  if (!self.peers.length) return false;
+  const sent = await exportIfChanged(db, store, self);
+  if (sent) await scanFolders([STATE_FOLDER]);
+  return sent;
 }

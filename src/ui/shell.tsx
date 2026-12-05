@@ -24,7 +24,7 @@ export const NAV: { view: View; label: string; icon: LucideIcon; key?: string; g
   { view: "projects", label: "Proyectos", icon: FolderKanban, key: "6" },
   { view: "github", label: "GitHub", icon: FolderGit2 },
   { view: "goals", label: "Objetivos", icon: Target, key: "7" },
-  { view: "calendar", label: "Actividad", icon: CalendarDays, key: "8" },
+  { view: "calendar", label: "Calendario", icon: CalendarDays, key: "8" },
   { view: "inbox", label: "Bandeja de entrada", icon: Inbox, key: "9" },
   { view: "brain", label: "Segundo cerebro", icon: Brain, group: "more" },
   { view: "library", label: "Biblioteca", icon: Library, group: "more" },
@@ -38,7 +38,7 @@ export function Sidebar() {
   const { route, go, sidebarCollapsed: c, toggleSidebar } = useUi();
   const inbox = useData(async () => (await app.db.query<{ n: number }>("SELECT count(*) AS n FROM inbox_items WHERE status = 'new'"))[0]?.n ?? 0, ["inbox"]);
   return (
-    <nav aria-label="Secciones" className={cx("flex flex-col shrink-0 bg-sidebar border-r border-line transition-[width] duration-[280ms] ease-[var(--z-ease)]", c ? "w-12" : "w-52")}>
+    <nav aria-label="Secciones" className={cx("flex flex-col shrink-0 bg-sidebar border border-line rounded-2xl m-2 mr-0 transition-[width] duration-[280ms] ease-[var(--z-ease)]", c ? "w-12" : "w-52")}>
       <div className="flex-1 overflow-y-auto overflow-x-hidden py-2 px-1.5 space-y-px">
         {NAV.map((n, i) => {
           const active = route.view === n.view;
@@ -46,11 +46,11 @@ export function Sidebar() {
             <div key={n.view}>
               {n.group && !NAV[i - 1]?.group && <div className="my-2 mx-2 border-t border-line" />}
               <button type="button" onClick={() => go({ view: n.view })} title={c ? n.label : undefined} aria-current={active ? "page" : undefined}
-                className={cx("z-press flex items-center gap-2.5 w-full h-[30px] rounded-md text-[13px]", c ? "justify-center" : "px-2.5",
-                  active ? "text-fg bg-surface-2" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
-                <n.icon size={16} strokeWidth={1.75} aria-hidden className={cx(active && "text-accent")} />
+                className={cx("z-press flex items-center gap-2.5 w-full h-[30px] rounded-full text-[13px]", c ? "justify-center" : "px-2.5",
+                  active ? "text-bg bg-fg" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
+                <n.icon size={16} strokeWidth={1.75} aria-hidden />
                 {!c && <span className="truncate">{n.label}</span>}
-                {!c && n.view === "inbox" && !!inbox.data && <span className="ml-auto text-[11px] text-accent">{inbox.data}</span>}
+                {!c && n.view === "inbox" && !!inbox.data && <span className={cx("ml-auto text-[11px]", active ? "text-bg" : "text-accent")}>{inbox.data}</span>}
               </button>
             </div>
           );
@@ -115,7 +115,7 @@ export function RightPanelHost() {
   const [, force] = useState(0);
   useEffect(() => { const f = () => force((x) => x + 1); portalListeners.add(f); f(); return () => { portalListeners.delete(f); }; }, []); // f(): catch portals mounted before this listener
   return (
-    <aside aria-label="Panel contextual" className={cx("shrink-0 border-l border-line bg-sidebar overflow-y-auto", open ? "w-72" : "hidden")}>
+    <aside aria-label="Panel contextual" className={cx("shrink-0 border border-line bg-sidebar rounded-2xl m-2 overflow-y-auto", open ? "w-72" : "hidden")}>
       <div id="z-right" />
       {portalCount === 0 && <DefaultContext />}
     </aside>

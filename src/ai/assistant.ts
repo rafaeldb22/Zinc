@@ -189,7 +189,7 @@ async function runReadTool(db: Db, tool: string, a: Record<string, unknown>, ext
     case "get_journal": {
       if (!externalSafe(await getSetting<string>(db, "privacy.journal", "private"))) return "El diario está restringido por la configuración de privacidad.";
       const e = await getJournal(db, String(a.date));
-      return e ? j({ fecha: e.date, escrito_por_usuario: e.content.slice(0, 4000) }) : "Sin entrada ese día.";
+      return e ? j({ fecha: e.date, escrito_por_usuario: `${e.content}\n${e.content_pm}`.trim().slice(0, 4000) }) : "Sin entrada ese día.";
     }
   }
   return "herramienta desconocida";

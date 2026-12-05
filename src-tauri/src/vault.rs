@@ -167,7 +167,8 @@ pub fn vault_asset_read(paths: State<Paths>, name: String) -> Result<String, Str
     Ok(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, fs::read(p).map_err(|e| e.to_string())?))
 }
 
-/// Starts watching the vault; emits `vault-changed` with the relative paths of touched .md files.
+/// Starts watching the vault; emits `vault-changed` with the relative paths of touched .md files
+/// and `buzon-changed` with the id of a team whose mailbox changed.
 pub fn watch(app: &AppHandle, root: PathBuf) -> Result<notify::RecommendedWatcher, String> {
     let app = app.clone();
     let r = root.clone();
@@ -176,6 +177,9 @@ pub fn watch(app: &AppHandle, root: PathBuf) -> Result<notify::RecommendedWatche
         let rels: Vec<String> = ev.paths.iter().filter_map(|p| rel_of(&r, p)).collect();
         if !rels.is_empty() {
             let _ = app.emit("vault-changed", rels);
+        }
+        for team in ev.paths.iter().filter_map(|p| crate::buzon::equipo_de(&r, p)) {
+            let _ = app.emit("buzon-changed", team);
         }
     })
     .map_err(|e| e.to_string())?;

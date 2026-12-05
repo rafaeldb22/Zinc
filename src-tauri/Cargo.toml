@@ -1,7 +1,8 @@
 [package]
 name = "zinc"
-version = "0.7.8"
+version = "0.8.0"
 edition = "2021"
+default-run = "zinc"
 description = "Zinc — AI Personal Operating System & Second Brain"
 
 [lib]
@@ -33,7 +34,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading"] }
 
 [profile.release]
 lto = true

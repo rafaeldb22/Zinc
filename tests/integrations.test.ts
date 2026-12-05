@@ -91,6 +91,12 @@ describe("automations", () => {
     expect(nextRun({ type: "daily", time: "08:00" }, new Date(2026, 2, 28, 9, 0))!.getHours()).toBe(8);
   });
 
+  it("ensureDefaultAutomations aguanta dos arranques a la vez (StrictMode en dev)", async () => {
+    const db = await freshDb();
+    await Promise.all([ensureDefaultAutomations(db), ensureDefaultAutomations(db)]);
+    expect((await listAutomations(db)).length).toBe(9);
+  });
+
   it("runs due automations, skips stale missed runs at startup, records history", async () => {
     const db = await freshDb();
     const p = fakePlatform();
@@ -112,6 +118,67 @@ describe("automations", () => {
     expect(runs.map((r) => r.status).sort()).toEqual(["ok", "skipped"]);
     const [a] = await db.query<{ next_run_at: string }>("SELECT next_run_at FROM automations WHERE id = ?", [morning.id]);
     expect(Date.parse(a!.next_run_at)).toBeGreaterThan(Date.now());
+  });
+
+  it("al abrir, recupera una vez la diaria de hoy; las «solo de noche» pasadas se saltan", async () => {
+    const db = await freshDb();
+    const p = fakePlatform();
+    await ensureDefaultAutomations(db);
+    const autos = await listAutomations(db);
+    const morning = autos.find((a) => a.kind === "morning_summary")!; // 08:00
+    const evening = autos.find((a) => a.kind === "evening_summary")!; // 21:30, solo de noche de serie
+    expect(JSON.parse(evening.schedule).night).toBe(true);
+    await updateAutomation(db, morning.id, { enabled: true });
+    await updateAutomation(db, evening.id, { enabled: true });
+    const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m);
+    const due = (id: string, when: Date) => db.execute("UPDATE automations SET next_run_at = ? WHERE id = ?", [when.toISOString(), id]);
+    const runs = async (id: string) => db.query<{ status: string; scheduled_for: string }>("SELECT status, scheduled_for FROM automation_runs WHERE automation_id = ? ORDER BY started_at", [id]);
+    const next = async (id: string) => (await db.query<{ next_run_at: string }>("SELECT next_run_at FROM automations WHERE id = ?", [id]))[0]!.next_run_at;
+
+    // Cerrado tres días: a las 22:00 se ejecuta una sola vez, la de hoy; la nocturna (21:30) ya pasó y se salta.
+    await due(morning.id, at(2, 8)); await due(evening.id, at(4, 21, 30));
+    await tick(db, p, at(5, 22), true);
+    expect(await runs(morning.id)).toEqual([{ status: "ok", scheduled_for: at(5, 8).toISOString() }]);
+    expect((await runs(evening.id)).map((r) => r.status)).toEqual(["skipped"]);
+    expect(await next(evening.id)).toBe(at(6, 21, 30).toISOString());
+
+    // Ya se ejecutó hoy: no se repite aunque vuelva a constar como pendiente.
+    await db.execute("UPDATE automation_runs SET started_at = ? WHERE status = 'ok'", [at(5, 22).toISOString()]); // independiente del reloj real
+    await due(morning.id, at(5, 8));
+    await tick(db, p, at(5, 23), true);
+    expect((await runs(morning.id)).map((r) => r.status).sort()).toEqual(["ok", "skipped"]);
+
+    await db.execute("DELETE FROM automation_runs");
+    // Se saltó hoy (cerrado a las 08:00) y se ejecuta al abrir a las 10:00.
+    await due(morning.id, at(5, 8));
+    await tick(db, p, at(5, 10), true);
+    expect((await runs(morning.id)).map((r) => r.status)).toEqual(["ok"]);
+    // La nocturna de hoy aún no ha llegado: no se adelanta y queda para su hora.
+    await due(evening.id, at(4, 21, 30));
+    await tick(db, p, at(5, 9), true);
+    expect((await runs(evening.id)).map((r) => r.status)).toEqual(["skipped"]);
+    expect(await next(evening.id)).toBe(at(5, 21, 30).toISOString());
+  });
+
+  it("marca «solo de noche» el resumen nocturno de bases antiguas una vez y sin pisar cambios", async () => {
+    const db = await freshDb();
+    await ensureDefaultAutomations(db);
+    const old = JSON.stringify({ type: "daily", time: "21:30" });
+    const reset = async () => {
+      await db.execute("UPDATE automations SET schedule = ? WHERE kind = 'evening_summary'", [old]);
+      return db.execute("DELETE FROM settings WHERE key = 'migrated.evening_night'");
+    };
+    const evening = async () => JSON.parse((await db.query<{ schedule: string }>("SELECT schedule FROM automations WHERE kind = 'evening_summary'"))[0]!.schedule);
+    await reset();
+    await ensureDefaultAutomations(db);
+    expect((await evening()).night).toBe(true);
+    await db.execute("UPDATE automations SET schedule = ? WHERE kind = 'evening_summary'", [old]); // el usuario lo desmarca
+    await ensureDefaultAutomations(db);
+    expect((await evening()).night).toBeUndefined();
+    await reset();
+    await db.execute("UPDATE automations SET schedule = ? WHERE kind = 'evening_summary'", [JSON.stringify({ type: "daily", time: "22:00" })]);
+    await ensureDefaultAutomations(db);
+    expect(await evening()).toEqual({ type: "daily", time: "22:00" });
   });
 
   it("morning summary is deterministic and works without AI", async () => {

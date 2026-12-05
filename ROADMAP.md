@@ -23,7 +23,7 @@ Adaptadores Gemini, Anthropic, OpenAI y Ollama; enrutador con 4 modos; presupues
 Planificador local con recuperación, 8 automatizaciones (resúmenes matutino, nocturno y semanal, organización documental, detección de tareas, mantenimiento de memoria, copia de seguridad, sincronización), presupuesto por automatización, historial y residencia en bandeja.
 
 ## Fase 7 · Calidad 🟡
-✅ Pruebas unitarias e integración (Vitest + SQLite real; Rust).
+✅ Pruebas unitarias e integración (Vitest + SQLite real, 116 pruebas; Rust, 22) y clippy limpio con `-D warnings`.
 ⏳ Pruebas E2E con Playwright contra la app empaquetada (requiere tauri-driver/WebDriver para WebView2).
 ⏳ Revisión de accesibilidad completa con lector de pantalla.
 ✅ Firma del instalador NSIS verificada en la 0.7.3.
@@ -39,9 +39,20 @@ Planificador local con recuperación, 8 automatizaciones (resúmenes matutino, n
 
 Consulta el [historial de cambios](CHANGELOG.md) para ver el detalle de cada versión.
 
+## Sin publicar (2026-12-05)
+
+- Tema Astrocortex en oscuro, que sustituye al aspecto anterior (fase 1 del plan Astrocortex).
+- Equipos de IA con Agent Teams en proceso y psmux, buzón con el CLI `zinc-equipo` y panel en la terminal; se eliminó el tablero de la bóveda.
+- Mantener Windows despierto mientras una IA trabaja (interruptor en Ajustes).
+- Límites de suscripción en el pie de cada terminal.
+- Separación de nodos del grafo y etiquetas sin solapes.
+- Sincronización completa entre PCs (opción A): copia de `zinc.db` con avance directo por huella y conflicto resuelto eligiendo equipo, exportación al cerrar (máx. 6 s, corte a los 8 s) y cada 15 min, botón para importar y automatizaciones solo en el PC principal.
+- Buzón fase 2: hooks `Stop` y `TeammateIdle`, `notify` de Codex y `zinc-equipo estado libre --hook` avisan de que un miembro está libre.
+- Automatizaciones: al abrir solo se recupera la ejecución de hoy y el resumen nocturno es «solo de noche».
+
 ## Trabajo por definir
 
-- Rediseño de la interfaz y las animaciones.
+- Fases 2 a 5 de Astrocortex (grafo 3D, diario con ánimo, orbe del asistente, voz), a decidir tras ver la fase 1.
 - Integración de funcionalidades de Oganesson.
 - Migración de los datos de IA desde Oganesson.
 - Inventario de skills instalados por tipo de tarea y sincronización de skills.

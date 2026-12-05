@@ -1,11 +1,10 @@
 # Estado del desarrollo
 
-## Reparto entre sesiones Codex
+## Reparto entre roles (buzón, fase 3)
 
-- Los equipos que eligen Codex para todos sus roles usan sesiones app-server en pestañas. El tablero conserva los encargos y las pestañas recuperan sus hilos al reiniciar.
-- Zinc valida fichas de Tareas/, registra la cola y la recepción, y comprueba el historial tras un acuse indeterminado. Las aprobaciones de comandos y cambios de archivos se muestran en la pestaña correspondiente.
-- El Coordinador inicia su primer turno al abrir un hilo nuevo. Si Codex deja una aprobación interrumpida al reiniciar, Zinc registra el aviso en la pestaña y en el tablero antes de continuar el reparto.
-- Verificado en 0.7.5: 91 pruebas de Vitest, 11 pruebas de Rust, compilación TypeScript/Vite y compilación de escritorio. En una instancia aislada de Zinc con Codex simulado se enviaron dos rondas a Programador y Revisor. Las cuatro entregas fueron únicas, la aprobación quedó en su pestaña y, tras reiniciar, el aviso quedó registrado antes de que saliera el encargo en cola.
+- Las IAs del equipo se escriben con `zinc-equipo enviar` (buzón JSONL en `.zinc/equipo/<id>/`). Cuando el destinatario avisa «libre» (hook Stop/TeammateIdle de Claude, `notify` de Codex), Zinc le escribe el mensaje en su panel psmux (`team_deliver`): un mensaje por turno, sin repetir y sin sondeo (`src/core/teamDispatch.ts`).
+- Reciben así el Coordinador (panel 0) y, en equipos solo-Codex, cada trabajador en su panel. Los compañeros Claude in-process reciben del líder por SendMessage.
+- Sustituye al reparto por app-server de 0.7.5 (borrado). Prueba Banana real superada el 2026-12-05 con Codex y con un Coordinador Claude.
 
 ## Ajustes de interfaz del 2026-12-03
 
@@ -122,6 +121,15 @@ Las pruebas usan SQLite real (`node:sqlite`) con las mismas migraciones que prod
 
 El Coordinador asigna el esfuerzo por ficha. El Organizador conserva su función documental. Pasaron 93 pruebas de Vitest en serie, 11 de Rust y la comprobación de TypeScript. Pendiente el recorrido completo en escritorio con agentes reales.
 
+
 ## 0.7.8 · Equipos con paneles
 
 Solo Codex por defecto. Claude usa Agent Teams y conecta con Codex por MCP en los equipos mixtos. Pasaron 94 pruebas de Vitest y la compilación firmada de Tauri. En Windows se verificaron los paneles de psmux, la llegada de un comando a Codex y la negociación MCP con listado de herramientas. La interfaz se probó en Chrome con IPC simulado. Pendientes las pruebas con encargos reales y las aprobaciones nativas de los trabajadores.
+
+## 2026-12-05 · Sin publicar
+
+Tema Astrocortex (oscuro), mantener activo, buzón del equipo, límites en el pie de la terminal, separación de nodos del grafo y automatizaciones «solo de noche». Vitest 103 pruebas, tsc y vite build correctos. La interfaz se probó en Chrome con IPC simulado. Pendiente en escritorio con agentes reales: awake.rs con la pantalla apagada, el CLI `zinc-equipo` entre agentes, los límites con datos reales y el tema claro, cuya paleta no se ha rediseñado.
+
+## 2026-12-05 · Sincronización y avisos de libre
+
+Sincronización entre PCs (opción A) y buzón fase 2. Verificado: 116 pruebas de Vitest, 22 de Rust y clippy limpio con `-D warnings`. Pendiente en escritorio: la sincronización con dos PCs reales (exportar, importar, conflicto, cierre con exportación) y los avisos de libre en un equipo real (hooks `Stop`/`TeammateIdle` y `notify` de Codex con `zinc-equipo` junto a `zinc.exe`).

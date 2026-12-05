@@ -1,5 +1,6 @@
 mod access;
 mod ai;
+mod awake;
 mod db;
 mod files;
 mod github;
@@ -8,12 +9,13 @@ mod secrets;
 mod sync;
 mod vault;
 mod team;
+pub mod buzon;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 /// When true, closing the window hides it to the tray so local automations keep running.
 /// Opt-in from Settings → Automatizaciones; off by default.
@@ -22,6 +24,28 @@ pub struct Resident(pub AtomicBool);
 #[tauri::command]
 fn set_resident(state: tauri::State<Resident>, on: bool) {
     state.0.store(on, Ordering::Relaxed);
+}
+
+/// Closing Zinc: the frontend first publishes this computer's data for the other one (`zinc-closing`)
+/// and then calls `quit_app`. If it does not answer within 8 s, Zinc quits anyway.
+fn request_quit(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    if app.emit("zinc-closing", true).is_err() {
+        app.exit(0);
+        return;
+    }
+    let h = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        h.exit(0);
+    });
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -50,7 +74,8 @@ pub fn run() {
             app.manage(paths);
             app.manage(Resident(AtomicBool::new(false)));
             app.manage(pty::Ptys::default());
-            app.manage(team::TeamConnections::default());
+            app.manage(awake::Awake::default());
+            awake::start(app.handle());
             app.manage(github::Gh::default());
             app.manage(sync::Sync::default());
             app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
@@ -67,7 +92,7 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show_main(app),
-                    "quit" => app.exit(0),
+                    "quit" => request_quit(app),
                     _ => {}
                 })
                 .build(app)?;
@@ -75,9 +100,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
                 if window.app_handle().state::<Resident>().0.load(Ordering::Relaxed) {
-                    api.prevent_close();
                     let _ = window.hide();
+                    let _ = window.app_handle().emit("zinc-closing", false); // stays in the tray: publish, don't quit
+                } else {
+                    request_quit(window.app_handle());
                 }
             }
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => access::on_drop(window.app_handle(), paths),
@@ -85,6 +113,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_resident,
+            quit_app,
+            awake::set_keep_awake,
+            awake::open_power_options,
             vault::vault_dir,
             vault::vault_list,
             vault::vault_read,
@@ -93,11 +124,9 @@ pub fn run() {
             vault::vault_asset_import,
             vault::vault_asset_write,
             vault::vault_asset_read,
-            team::team_spawn,
-            team::team_rpc,
-            team::team_close,
-            team::team_task,
-            team::team_log,
+            team::team_deliver,
+            team::team_mailbox,
+            team::team_cli,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
@@ -144,6 +173,11 @@ pub fn run() {
             files::backup_restore,
             files::backup_list,
             files::backup_delete,
+            files::state_dirs,
+            files::state_export,
+            files::state_import,
+            files::state_read,
+            files::state_write,
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar Zinc")
@@ -151,6 +185,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = e {
                 app.state::<sync::Sync>().stop();
                 app.state::<pty::Ptys>().kill_all();
+                app.state::<awake::Awake>().release();
             }
         });
 }

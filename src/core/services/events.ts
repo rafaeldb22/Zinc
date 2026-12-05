@@ -31,6 +31,14 @@ function validate(e: Partial<EventInput>) {
   if (e.start_at && e.end_at && parseEventDate(e.end_at) < parseEventDate(e.start_at)) throw new Error("El evento termina antes de empezar");
 }
 
+/** Input for a one-day event made from the day panel: all-day (end exclusive) or `HH:MM` for one hour. */
+export function dayEventInput(day: string, title: string, time: string | null, color: string | null): EventInput {
+  if (time === null) return { title, start_at: day, end_at: addDays(day, 1), all_day: 1, color };
+  const s = new Date(`${day}T${time}`);
+  if (!/^\d{2}:\d{2}$/.test(time) || isNaN(s.getTime())) throw new Error("Hora inválida");
+  return { title, start_at: s.toISOString(), end_at: new Date(s.getTime() + 3600_000).toISOString(), color };
+}
+
 export async function getEvent(db: Db, id: string) {
   const [e] = await db.query<CalEvent>("SELECT * FROM events WHERE id = ?", [id]);
   return e;
@@ -72,7 +80,7 @@ export async function updateEvent(db: Db, id: string, p: Partial<EventInput>, ac
 
 export async function deleteEvent(db: Db, id: string, actor: Actor = "user") {
   const cur = await getEvent(db, id);
-  if (cur?.read_only) throw new Error("Este evento procede de un calendario externo de solo lectura");
+  if (cur && (cur.read_only || cur.source !== "local")) throw new Error("Este evento procede de un calendario externo de solo lectura");
   const r = ref("event", id);
   await db.batch([
     { sql: "DELETE FROM relations WHERE src = ? OR dst = ?", params: [r, r] },

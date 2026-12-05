@@ -14,6 +14,8 @@ export interface GraphSettings {
   gravity: number; repulsion: number; linkStrength: number; slowDown: number;
   depth: number;
   shape: GraphShape;
+  /** 3D "Universo" view instead of the 2D graph, and how its particle clouds are grouped. */
+  universe: boolean; universeBy: UniverseBy;
 }
 export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   search: "", tags: false, tasks: false, events: false, orphans: true, missing: false, suggested: false,
@@ -22,6 +24,7 @@ export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   gravity: 1, repulsion: 10, linkStrength: 1, slowDown: 2,
   depth: 1,
   shape: "organic",
+  universe: false, universeBy: "folder",
 };
 
 // Palette in the spirit of the reference: muted yellow, purple and pink nodes on dark, teal links.
@@ -75,6 +78,14 @@ export function hiddenLabels(items: LabelBox[], height = 14, pad = 3): Set<strin
 }
 
 /**
+ * Label candidates must be on screen (with room for a label that starts left of the view) and have a bounded
+ * radius: hiddenLabels walks every grid cell a box covers, so a node right in front of a 3D camera (millions of
+ * px) would freeze it.
+ */
+export const MAX_LABEL_RADIUS = 200;
+export const inLabelView = (x: number, y: number, width: number, height: number) => x >= -300 && y >= -50 && x <= width + 50 && y <= height + 50;
+
+/**
  * Initial camera ratio so nodes keep a comfortable spacing: sigma fits the whole graph on screen, which squeezes
  * big graphs together. With many nodes the view starts zoomed in (the shape is "bigger"); small graphs fit as usual.
  */
@@ -103,10 +114,10 @@ export function matchGroup(q: string, n: { label: string; folder: string; type: 
   return n.label.toLowerCase().includes(s);
 }
 
-export interface BuildInput { data: GraphData; settings: GraphSettings; tagsByRef?: Map<string, string[]>; projectNames?: Map<string, string>; center?: string | null }
+export interface BuildInput { data: GraphData; settings: GraphSettings; tagsByRef?: Map<string, string[]>; projectNames?: Map<string, string>; center?: string | null; viewportPx?: number }
 
 /** Builds the graphology graph that sigma renders. Filters that change the topology are applied here. */
-export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNames = new Map(), center }: BuildInput): Graph {
+export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNames = new Map(), center, viewportPx }: BuildInput): Graph {
   let d = data;
   if (center && d.nodes.some((n) => n.id === center)) d = neighbourhood(d, center, s.depth);
   const keepType = (t: NodeType) => (t !== "tag" || s.tags) && (t !== "task" || s.tasks) && (t !== "event" || s.events) && (t !== "missing" || s.missing);
@@ -147,7 +158,68 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
       g.setNodeAttribute(k, "color", grp ? grp.color : "#6b6b74");
     });
   }
+  separateNodes(g, (k) => g.getNodeAttribute(k, "hadPosition") === true, viewportPx);
   return g;
+}
+
+/** Minimum centre distance, as a multiple of the two radii: a little wider in bigger graphs, capped at 2. */
+export const minGap = (nodes: number) => 1.2 + Math.min(0.8, Math.log10(Math.max(nodes, 1)) / 5);
+
+/**
+ * Moves overlapping circles just enough to keep distance >= minGap * (r1 + r2), without a full layout. Radii are
+ * node `size`s in screen pixels (sigma's itemSizesReference "screen") while positions are graph units, so the
+ * requirement is converted with unitsPerPx = extent / (viewportPx - 2 * STAGE_PAD); the extent grows as nodes
+ * spread, so passes repeat until one moves nothing (at most MAX_PASSES). Only nodes in `only` are considered.
+ * Pinned (`fixed`) nodes and nodes that already have room never move; each overlapping node slides along a
+ * golden-angle spiral to the nearest free spot. shortcut: two pinned nodes that overlap stay overlapped (the
+ * user put them there); upgrade if pinned nodes must also give way. Returns how many nodes found no spot
+ * (spiral cap reached); it also warns, so a crowded graph is never silently left overlapping.
+ */
+const STAGE_PAD = 60, MAX_PASSES = 3, SPIRAL_CAP = 50000;
+export function separateNodes(g: Graph, only: (key: string) => boolean = () => true, viewportPx = 700): number {
+  type It = { k: string; x: number; y: number; r: number; fixed: boolean };
+  const it: It[] = [];
+  g.forEachNode((k, a) => { if (only(k)) it.push({ k, x: a.x as number, y: a.y as number, r: (a.size as number) || 1, fixed: !!a.fixed }); });
+  if (it.length < 2) return 0;
+  const gap = minGap(it.length), GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  let maxR = 0, sumR = 0;
+  for (const i of it) { maxR = Math.max(maxR, i.r); sumR += i.r; }
+  const px = Math.max(1, (viewportPx > 0 ? viewportPx : 700) - 2 * STAGE_PAD);
+  let failed = 0;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    // Sigma frames the whole graph, so the extent counts every node, not only those being separated.
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    g.forEachNode((_k, a) => { const x = a.x as number, y = a.y as number; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+    const upp = Math.max(x1 - x0, y1 - y0, 100) / px; // 100: floor so a graph piled on one point still gets a sane scale
+    const cell = 2 * maxR * gap * upp, step = 1.5 * gap * (sumR / it.length) * upp; // sunflower spacing ~1.77 steps, a bit above the minimum 2 * gap * r
+    const key = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+    const grid = new Map<string, It[]>(), all = new Map<string, It[]>();
+    const put = (i: It, m = grid) => { const c = key(i.x, i.y); (m.get(c) ?? m.set(c, []).get(c)!).push(i); };
+    const clashes = (a: It, x: number, y: number, m = grid) => {
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const b of m.get(`${cx + dx},${cy + dy}`) ?? []) {
+        if (b !== a && Math.hypot(b.x - x, b.y - y) < gap * (a.r + b.r) * upp - 1e-9) return true;
+      }
+      return false;
+    };
+    for (const i of it) put(i, all);
+    const moving = it.filter((i) => !i.fixed && clashes(i, i.x, i.y, all));
+    if (!moving.length) break;
+    const movingSet = new Set(moving);
+    for (const i of it) if (!movingSet.has(i)) put(i); // fixed and roomy nodes are placed first, untouched
+    const resume = new Map<string, number>(); // per origin cell: where the spiral last succeeded, so crowds do not restart at 0
+    failed = 0;
+    for (const a of moving) {
+      const { x, y } = a, c = key(x, y);
+      let k = resume.get(c) ?? 0;
+      for (; k < SPIRAL_CAP && clashes(a, a.x, a.y); k++) { const r = step * Math.sqrt(k + 1), t = k * GOLDEN; a.x = x + Math.cos(t) * r; a.y = y + Math.sin(t) * r; }
+      if (k >= SPIRAL_CAP) { failed++; a.x = x; a.y = y; } else resume.set(c, k);
+      put(a);
+      g.mergeNodeAttributes(a.k, { x: a.x, y: a.y });
+    }
+  }
+  if (failed) console.warn(`separateNodes: ${failed} nodos sin hueco libre`);
+  return failed;
 }
 
 export type GraphShape = "organic" | "circle" | "rings" | "spiral" | "grid" | "clusters" | "tree";
@@ -218,6 +290,58 @@ export function shapeLayout(g: Graph, shape: Exclude<GraphShape, "organic">): Ma
     for (const [k, v] of sunflower(byDegree)) out.set(k, v);
   }
   return out;
+}
+
+// "Universo" 3D view: every folder (or project) is a cloud of particles of its own luminous pastel colour.
+export const UNIVERSE_PALETTE = ["#ff9ec7", "#ffb38a", "#ffd27a", "#d4f08a", "#9ee8a8", "#8ce8d0", "#8adcf5", "#8fb8ff", "#a8a4ff", "#c9a2ff", "#f29ef0"];
+export type UniverseBy = "folder" | "project";
+export interface UniverseGroup { key: string; color: string; count: number; center: [number, number, number]; radius: number }
+export type Vec3 = [number, number, number];
+
+/** Group of a node: its top-level folder, or the name of its project. */
+export function universeGroupOf(a: { folder?: string; projectId?: string | null; type0?: string; label?: string }, by: UniverseBy, projectNames: Map<string, string> = new Map()): string {
+  if (by === "project") return (a.projectId && projectNames.get(a.projectId)) || (a.type0 === "project" ? String(a.label ?? "") : "") || "Sin proyecto";
+  return (a.folder ?? "").split("/").find(Boolean) ?? "Sin carpeta";
+}
+
+/**
+ * 3D positions: one ball per group (biggest nodes in the middle, low-discrepancy spread outwards, spacing from
+ * node sizes and minGap like the 2D view); group centres on a Fibonacci sphere, wide enough that no clouds overlap.
+ */
+export function universeLayout(g: Graph, by: UniverseBy, projectNames: Map<string, string> = new Map()): { pos: Map<string, Vec3>; group: Map<string, string>; groups: UniverseGroup[] } {
+  const members = new Map<string, string[]>(), group = new Map<string, string>();
+  g.forEachNode((k, a) => { const key = universeGroupOf(a, by, projectNames); group.set(k, key); (members.get(key) ?? members.set(key, []).get(key)!).push(k); });
+  const size = (k: string) => (g.getNodeAttribute(k, "size") as number) || 1;
+  const PHI = (Math.sqrt(5) - 1) / 2, GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  const local = new Map<string, Vec3>();
+  const groups: UniverseGroup[] = [...members.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([key, ks], gi) => {
+    ks.sort((a, b) => size(b) - size(a) || a.localeCompare(b));
+    // Concentric shells: each one is spaced from the last by the sizes of their biggest nodes, and holds as many
+    // nodes as fit on it with a Fibonacci sphere (nearest chord ~3.09 r / sqrt(N), kept >= 2 * gap * size).
+    const gap = minGap(ks.length);
+    let radius = 0, r = 0, prev = 0, shell = 0;
+    for (let i = 0; i < ks.length; shell++) {
+      const m = size(ks[i]!);
+      r = i ? r + gap * (prev + m) : 0;
+      const take = ks.slice(i, i + (i ? Math.max(1, Math.floor(9 * (r / (2 * gap * m)) ** 2)) : 1));
+      take.forEach((k, j) => {
+        const z = 1 - (2 * (j + 0.5)) / take.length, rho = Math.sqrt(1 - z * z), t = j * GOLDEN + shell * PHI * 2 * Math.PI;
+        local.set(k, [Math.cos(t) * rho * r, Math.sin(t) * rho * r, z * r]);
+      });
+      radius = r + m; prev = m; i += take.length;
+    }
+    return { key, color: UNIVERSE_PALETTE[gi % UNIVERSE_PALETTE.length]!, count: ks.length, center: [0, 0, 0] as Vec3, radius };
+  });
+  // Unit directions on a Fibonacci sphere, then the smallest radius that keeps every pair of clouds apart (+15 %).
+  const n = groups.length;
+  const dir = groups.map((_, i): Vec3 => { const z = 1 - (2 * (i + 0.5)) / n, rho = Math.sqrt(1 - z * z), t = i * GOLDEN; return [Math.cos(t) * rho, Math.sin(t) * rho, z]; });
+  let R = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) R = Math.max(R, (1.15 * (groups[i]!.radius + groups[j]!.radius)) / Math.hypot(dir[i]![0] - dir[j]![0], dir[i]![1] - dir[j]![1], dir[i]![2] - dir[j]![2]));
+  groups.forEach((gr, i) => { gr.center = n > 1 ? [dir[i]![0] * R, dir[i]![1] * R, dir[i]![2] * R] : [0, 0, 0]; });
+  const byKey = new Map(groups.map((gr) => [gr.key, gr]));
+  const pos = new Map<string, Vec3>();
+  for (const [k, p] of local) { const c = byKey.get(group.get(k)!)!.center; pos.set(k, [c[0] + p[0], c[1] + p[1], c[2] + p[2]]); }
+  return { pos, group, groups };
 }
 
 /** Golden-angle spiral: first key in the middle, the rest evenly spread outwards. */

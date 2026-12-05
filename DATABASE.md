@@ -31,6 +31,22 @@ SQLite (rusqlite con SQLite incluido y FTS5) en `<carpeta de datos>/zinc.db`, mo
 
 La bóveda Markdown es la fuente de verdad para las notas, tareas, proyectos y objetivos vinculados. [vault.ts](src/core/vault.ts) importa esos archivos a SQLite y registra su hash para evitar reprocesar contenido idéntico. SQLite también conserva datos locales de la aplicación, como el historial de automatizaciones y los ajustes.
 
+## Sincronización entre PCs
+
+Opción A: copia completa de `zinc.db` (los ids quedan idénticos en ambos equipos). Las notas viajan aparte como `.md` por la carpeta `zinc-vault`; `zinc-files` lleva la biblioteca (por contenido, sin conflictos) y `zinc-state` las instantáneas (`<dispositivo>.db` + manifiesto `.json` con `gen`, `schemaVersion`, `sha256`, `since`). En disco, `Paths::sync()` es `<datos>/sync/`.
+
+- **Clasificación** ([stateSync.ts](src/core/stateSync.ts), `TABLE_CLASS`): `data` (datos solo de la base: cuentan para la huella), `vault` (se reconstruyen desde los `.md`) y `log` (historiales y cachés que cambian solos). Una prueba falla si una migración añade una tabla sin clasificar.
+- **Huella** (`fingerprint`): hash independiente del orden de las filas `data`, con consultas acotadas (`FP_SQL`) para las tablas que la bóveda o el trabajo en segundo plano también escriben (notas de bóveda, etiquetas en línea, relaciones no manuales, nodos sin fijar, última ejecución, eventos importados).
+- **Ajustes locales** (`LOCAL_KEYS` / `isLocalKey`): `terminal.keepAwake`, `automations.resident`, `onboarding.done` y `sync.*`, `ai.embedModels.*`, `reminded.*`. No cuentan como novedad y se restituyen tras importar. `seen.*` y `migrated.*` viajan pero tampoco cuentan.
+- **`sync.state`** (local): `gen`, `lastFp`, `imported` por dispositivo, `lastSyncAt`, `since`.
+- **`sync.principal`** (local, booleano, por defecto `true`): solo el PC principal ejecuta automatizaciones. Si el usuario no eligió, tras la primera importación queda principal quien publicó antes (`since`).
+- **Decisión** (`decide`): sin novedades remotas, exporta si cambió; con novedades remotas importa si no cambió, y si cambió hay conflicto que se resuelve eligiendo equipo (el perdedor queda en `backups/pre-restore-*.db`).
+- **Cerrojo**: `exclusive()` encadena exportar, importar y «conservar el mío»; `whenIdle`/`isImporting` lo exponen para el cierre.
+- **Rust** ([files.rs](src-tauri/src/files.rs)): `state_export` (`VACUUM INTO` a un temporal y renombrado atómico, que Syncthing ignora) y `state_import`, que llama a `replace_db`: copia la instantánea a `zinc.db.incoming`, comprueba integridad y sha256, guarda la base actual como `pre-restore-<etiqueta>.db`, cierra la conexión, borra `-wal`/`-shm`, renombra y reabre. Rechaza un esquema más nuevo que el de la app. Tras importar, la app se recarga (migraciones y escaneo de la bóveda al arrancar).
+- **Syncthing** ([sync.ts](src/core/sync.ts)): `configureSync` comparte `zinc-vault`, `zinc-files` y `zinc-state` con los dispositivos emparejados; `configureIfPaired` lo repite al arrancar solo si hay pareja; `waitIdle` espera a que no queden archivos por llegar antes de importar (si no, el escaneo borraría filas cuyo `.md` no ha llegado).
+
+Automatizaciones: el horario `daily` admite `night: true` («solo de noche»): si Zinc estaba cerrado a su hora, no se recupera al abrir (se registra como omitida). La migración `migrated.evening_night` lo activó en el resumen nocturno.
+
 ## Convenciones
 
 - Identificadores `TEXT` generados en la aplicación (`uid()`); fechas en ISO 8601 (`nowIso()`); fechas sin hora como `YYYY-MM-DD`.
