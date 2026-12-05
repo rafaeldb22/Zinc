@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.9.0 · 2026-12-05
+
+- **Orbe del asistente**: puntos en 3D sobre un suelo de ondas, con estados «Escríbeme», «Escuchando», «Pensando» y «Hablando». Un anillo muestra la herramienta que usa el asistente. Las tarjetas de pasos se unen al orbe con líneas finas.
+- **Respuesta palabra a palabra**: lo ya recibido aparece y lo pendiente va en gris.
+- **Interfaz**: tarjetas translúcidas, iconos en círculo, cifras en monoespaciada y título de Inicio fino. Los widgets de Inicio entran escalonados.
+- **Reducir animaciones**: con la opción de Windows activada, el orbe queda estático y no hay animaciones de entrada.
+
 ## 0.8.0 · 2026-12-05
 
 - **Nuevo aspecto**: tema oscuro con píldoras, barra lateral y panel flotantes.
