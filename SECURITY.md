@@ -50,3 +50,10 @@ Proyecto personal: abre una incidencia privada con el propietario del repositori
 - Desactivado por defecto. Al activarlo se sincronizan solo `~/.claude/projects` y `~/.codex/sessions`, con los mismos dispositivos emparejados y las mismas garantías (solo red local, TLS, papelera de 14 días).
 - Nunca viajan `~/.claude/.credentials.json`, `~/.codex/auth.json`, ajustes ni el índice SQLite de Codex.
 - Las conversaciones pueden contener todo lo que se haya escrito o leído en ellas: actívalo solo entre equipos tuyos.
+
+## Voz, micrófono y Ollama (0.10)
+
+- **Permiso de micrófono**: WebView2 lo concede solo a las páginas propias de Zinc (el servidor de desarrollo únicamente en compilaciones de depuración); cualquier otro origen es denegado.
+- **Micrófono abierto**: «Llamar» y «Ok Jarvis» están apagados por defecto, no arrancan con Windows ni al abrir Zinc, y mientras escuchan hay un indicador rojo en la barra de título y en la bandeja con botón para apagarlos. El audio se transcribe en el equipo (whisper.cpp) y solo se escribe un instante en un archivo temporal que se borra al terminar; en espera, lo que no empieza por «Jarvis» se descarta. Solo el texto va a la IA que se use.
+- **Descargas de voz**: whisper.cpp, los modelos de dictado, Piper y su voz española se descargan solo desde Configuración → Voz, con confirmación y con tamaño y SHA-256 fijados en el código; si no coinciden, se descartan.
+- **Iniciar Ollama**: el botón lanza únicamente `ollama.exe serve` desde `%LOCALAPPDATA%\Programs\Ollama`, sin shell; desde la interfaz solo llega un número de puerto y el servidor queda siempre en 127.0.0.1.
