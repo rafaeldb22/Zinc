@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.9.2 · 2026-12-06
+
+- **Automatizaciones entre dos equipos**: los resúmenes, la revisión semanal, la detección de tareas y el mantenimiento de memoria se hacen una sola vez. El equipo principal los ejecuta a su hora; el otro espera 10 minutos y, si el principal no lo hizo, lo ejecuta él. Si ya estaba hecho, muestra el mismo resultado y su aviso. La copia de seguridad, las integraciones y la organización documental corren en cada equipo.
+
 ## 0.9.1 · 2026-12-06
 
 - **Equipos con paneles**: Zinc descarga e instala psmux solo la primera vez, sin pasos a mano (antes fallaba con «Instala psmux»).
