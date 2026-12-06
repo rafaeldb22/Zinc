@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.10.1 · 2026-12-06
+
+- **Seguridad y documentación**: `SECURITY.md` explica el permiso de micrófono, el micrófono abierto, las descargas de voz con SHA-256 y el botón Iniciar Ollama, y `.gitignore` protege también `*.key` y `*.pem`.
+- Sin cambios funcionales respecto a la 0.10.0.
+
 ## 0.10.0 · 2026-12-06
 
 - **Voz**: nueva sección entre Terminal y Inicio. Orbe de puntos 3D con las herramientas de Zinc alrededor, estados «Toca para hablar / Escuchando / Pensando / Hablando», respuesta palabra a palabra, tarjeta «Ahora» con cada paso y lo que tarda, «Hecho hoy», tarjeta de notas encontradas (se iluminan en el universo), pestañas Resumen / Memoria / Conexiones / Actividad, selector de modelo y barra inferior para escribir o hablar (Espacio y Ctrl+Mayús+M).
