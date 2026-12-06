@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.9.1 · 2026-12-06
+
+- **Equipos con paneles**: Zinc descarga e instala psmux solo la primera vez, sin pasos a mano (antes fallaba con «Instala psmux»).
+- **Entorno de desarrollo**: nuevo interruptor en Sincronización para llevar la clave de firma y las skills de Claude de un equipo a otro.
+
 ## 0.9.0 · 2026-12-05
 
 - **Orbe del asistente**: puntos en 3D sobre un suelo de ondas, con estados «Escríbeme», «Escuchando», «Pensando» y «Hablando». Un anillo muestra la herramienta que usa el asistente. Las tarjetas de pasos se unen al orbe con líneas finas.

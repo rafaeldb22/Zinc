@@ -1,0 +1,49 @@
+# Publica una versión al subir un tag vX.Y.Z (el tag debe coincidir con la versión de tauri.conf.json).
+# Necesita el secreto TAURI_SIGNING_PRIVATE_KEY (el contenido de zinc.key).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      SYNCTHING: "2.1.7"
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Comprobar versión y clave
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "El tag $env:GITHUB_REF_NAME no coincide con la versión $v" }
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw "Falta el secreto TAURI_SIGNING_PRIVATE_KEY" }
+          "VERSION=$v" | Out-File $env:GITHUB_ENV -Append
+      - name: Syncthing (no está en git)
+        shell: pwsh
+        run: |
+          $zip = "st.zip"
+          Invoke-WebRequest "https://github.com/syncthing/syncthing/releases/download/v$env:SYNCTHING/syncthing-windows-amd64-v$env:SYNCTHING.zip" -OutFile $zip
+          Expand-Archive $zip st
+          Copy-Item (Get-ChildItem st -Recurse -Filter syncthing.exe).FullName src-tauri/binaries/syncthing.exe
+      - run: npm ci
+      - run: npx tauri build
+      - name: Publicar
+        shell: pwsh
+        run: |
+          $dir = "src-tauri/target/release/bundle/nsis"
+          $exe = Get-ChildItem $dir -Filter "*-setup.exe" | Select-Object -First 1
+          $sig = (Get-Content "$($exe.FullName).sig" -Raw).Trim()
+          Copy-Item $exe.FullName Zinc_x64-setup.exe # nombre fijo: lo usa el botón del README
+          $log = Get-Content CHANGELOG.md -Raw
+          $notes = if ($log -match "(?ms)^## $([regex]::Escape($env:VERSION)) .*?\r?\n(.*?)(?=^## |\z)") { $Matches[1].Trim() } else { "Versión $env:VERSION" }
+          @{ version = $env:VERSION; notes = $notes; pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+             platforms = @{ "windows-x86_64" = @{ signature = $sig; url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/Zinc_x64-setup.exe" } }
+          } | ConvertTo-Json -Depth 5 | Set-Content latest.json -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME Zinc_x64-setup.exe latest.json --title "Zinc $env:VERSION" --notes $notes
