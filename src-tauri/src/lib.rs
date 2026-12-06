@@ -4,15 +4,16 @@ mod awake;
 mod db;
 mod files;
 mod github;
-mod music;
 mod proc;
 mod pty;
 mod secrets;
 mod sync;
 mod vault;
 mod team;
+mod permissions;
+mod piper;
+mod ollama;
 mod voice;
-mod weather;
 pub mod buzon;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +53,17 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Tray entry that turns the open microphone off; enabled only while «Llamar» / «Ok Jarvis» is listening.
+struct MicItem(MenuItem<tauri::Wry>);
+
+/// The page tells the tray whether the microphone is open (a permanent indicator even with the window hidden).
+#[tauri::command]
+fn set_mic_indicator(app: tauri::AppHandle, item: tauri::State<MicItem>, on: bool) {
+    let _ = item.0.set_enabled(on);
+    let _ = item.0.set_text(if on { "Micrófono abierto: apagar" } else { "Micrófono apagado" });
+    if let Some(t) = app.tray_by_id("zinc") { let _ = t.set_tooltip(Some(if on { "Zinc · micrófono abierto" } else { "Zinc" })); }
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -80,7 +92,7 @@ pub fn run() {
             app.manage(pty::Ptys::default());
             app.manage(awake::Awake::default());
             awake::start(app.handle());
-            music::start(app.handle(), &app.state::<files::Paths>().data_dir.clone());
+            permissions::allow_microphone(app.handle());
             app.manage(github::Gh::default());
             app.manage(sync::Sync::default());
             app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
@@ -90,13 +102,16 @@ pub fn run() {
 
             let open = MenuItem::with_id(app, "open", "Abrir Zinc", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
-            TrayIconBuilder::new()
+            let mic = MenuItem::with_id(app, "mic", "Micrófono apagado", false, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &mic, &quit])?;
+            app.manage(MicItem(mic));
+            TrayIconBuilder::with_id("zinc")
                 .icon(app.default_window_icon().cloned().ok_or("sin icono")?)
                 .tooltip("Zinc")
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show_main(app),
+                    "mic" => { let _ = app.emit("zinc-mic-off", ()); }
                     "quit" => request_quit(app),
                     _ => {}
                 })
@@ -119,15 +134,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_resident,
             quit_app,
+            set_mic_indicator,
             awake::set_keep_awake,
             awake::open_power_options,
-            weather::weather_get,
-            music::music_state,
-            music::music_command,
-            music::music_install,
             voice::voice_status,
             voice::voice_install,
             voice::voice_transcribe,
+            ollama::ollama_status,
+            ollama::ollama_start,
+            piper::voice_piper_status,
+            piper::voice_piper_install,
+            piper::voice_piper_speak,
             vault::vault_dir,
             vault::vault_list,
             vault::vault_read,

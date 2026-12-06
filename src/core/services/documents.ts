@@ -71,11 +71,16 @@ export interface DocFilter {
   source?: string; limit?: number; offset?: number; order?: "updated" | "title" | "created";
 }
 
+/** SQL for «this folder or inside it»: exact and case-sensitive (LIKE would treat % and _ in a name as wildcards and ignore case). */
+export function folderFilter(folder: string): { sql: string; params: string[] } {
+  return { sql: "(folder = ? OR substr(folder, 1, length(?) + 1) = ? || '/')", params: [folder, folder, folder] };
+}
+
 export async function listDocs(db: Db, f: DocFilter = {}): Promise<DocSummary[]> {
   const where: string[] = ["archived = ?"];
   const params: SqlValue[] = [f.archived ? 1 : 0];
   if (f.kind) { where.push("kind = ?"); params.push(f.kind); }
-  if (f.folder !== undefined) { where.push("(folder = ? OR folder LIKE ?)"); params.push(f.folder, `${f.folder}/%`); }
+  if (f.folder !== undefined) { const q = folderFilter(f.folder); where.push(q.sql); params.push(...q.params); }
   if (f.favorite) where.push("favorite = 1");
   if (f.projectId) { where.push("project_id = ?"); params.push(f.projectId); }
   if (f.source) { where.push("source = ?"); params.push(f.source); }

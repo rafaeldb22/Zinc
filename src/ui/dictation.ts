@@ -14,7 +14,8 @@ export function encodeWav(samples: Float32Array, rate = 16000): Uint8Array {
 
 export const toBase64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 
-export interface Recording { stop(): Promise<Uint8Array> }
+/** `level()` is the current microphone volume, 0 to 1 (for the orb). */
+export interface Recording { stop(): Promise<Uint8Array>; level(): number }
 
 /** Opens the microphone (the user pressed the button) and records until `stop()`; everything is released then. */
 /** `onAutoStop` fires when the time limit stops the recording by itself. */
@@ -27,7 +28,13 @@ export async function startRecording(onAutoStop?: () => void, maxMs = 5 * 60 * 1
     const c = ctx, src = c.createMediaStreamSource(stream);
     const node = c.createScriptProcessor(4096, 1, 1); // shortcut: deprecated but works in WebView2; move to AudioWorklet if it is ever removed
     const chunks: Float32Array[] = [];
-    node.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    let level = 0;
+    node.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0); let s = 0;
+      for (let i = 0; i < d.length; i++) s += d[i]! * d[i]!;
+      level = Math.min(1, Math.sqrt(s / d.length) * 6);
+      chunks.push(new Float32Array(d));
+    };
     src.connect(node); node.connect(c.destination);
     let done: Promise<Uint8Array> | null = null;
     const finish = () => done ??= (async () => {
@@ -38,7 +45,7 @@ export async function startRecording(onAutoStop?: () => void, maxMs = 5 * 60 * 1
       return encodeWav(all, c.sampleRate);
     })();
     const timer = setTimeout(() => { void finish(); onAutoStop?.(); }, maxMs); // forgotten microphone: stops by itself, stop() then returns what was recorded
-    return { stop: finish };
+    return { stop: finish, level: () => level };
   } catch (e) {
     release(); void ctx?.close().catch(() => {});
     throw e;

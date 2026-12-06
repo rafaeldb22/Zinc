@@ -2,7 +2,7 @@
 import { create } from "zustand";
 
 export type View =
-  | "terminal" | "home" | "inbox" | "brain" | "graph" | "library" | "notes" | "calendar" | "tasks" | "projects"
+  | "terminal" | "voice" | "home" | "inbox" | "brain" | "graph" | "library" | "notes" | "calendar" | "tasks" | "projects"
   | "goals" | "github" | "assistant" | "automations" | "integrations" | "stats" | "settings";
 export interface Route { view: View; id?: string; arg?: string }
 
@@ -25,6 +25,16 @@ interface UiState {
   closeTab(id: string): void;
   toggleSidebar(): void;
   toggleRight(): void;
+  /** What the microphone is doing for «Llamar» / «Ok Jarvis» (published by the Voz view) and whether it may continue in other views. */
+  listening: "off" | "call" | "wake";
+  keepListening: boolean;
+  /** Increments when something outside the Voz view (title bar, tray) asks to turn the microphone off. */
+  listenOff: number;
+  /** Notes the assistant is talking about (refs): the universe lights them up. */
+  litRefs: string[];
+  setLitRefs(r: string[]): void;
+  setListening(l: "off" | "call" | "wake", keep: boolean): void;
+  requestListenOff(): void;
   setPalette(open: boolean): void;
   setQuickCapture(open: boolean): void;
   toast(text: string, level?: Toast["level"]): void;
@@ -73,6 +83,10 @@ export const useUi = create<UiState>((set, get) => ({
     if (r.view === "notes" && r.id === id) set({ route: { view: "notes", id: tabs.at(-1) } });
   },
   toggleSidebar() { const v = !get().sidebarCollapsed; set({ sidebarCollapsed: v }); save("zinc.sidebarCollapsed", v); },
+  listening: "off", keepListening: false, listenOff: 0, litRefs: [],
+  setLitRefs(litRefs) { set({ litRefs }); },
+  setListening(listening, keepListening) { if (get().listening !== listening || get().keepListening !== keepListening) set({ listening, keepListening }); },
+  requestListenOff() { set((s) => ({ listenOff: s.listenOff + 1 })); },
   toggleRight() { const v = !get().rightPanel; set({ rightPanel: v }); save("zinc.rightPanel", v); },
   setPalette(open) { set({ paletteOpen: open }); },
   setQuickCapture(open) { set({ quickCapture: open }); },

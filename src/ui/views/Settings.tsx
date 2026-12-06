@@ -16,6 +16,8 @@ import { reportError, useUi } from "../store";
 import { Badge, Button, confirmDialog, cx, Field, Header, Input, Segmented, Select, Toggle, fmtDate } from "../kit";
 import { currentTheme, setTheme, type ThemePref } from "../theme";
 import { PRIVACY_LABEL } from "./Notes";
+import { useVoicePrefs, VoiceControls } from "../VoicePanel";
+import { OllamaStart } from "../OllamaStart";
 import type { Privacy } from "../../core/services/documents";
 
 type Tab = "general" | "sync" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "voice" | "about";
@@ -73,9 +75,6 @@ function General() {
   const [theme, setT] = useState<ThemePref>(currentTheme());
   const [resident, setResident] = useSetting("automations.resident", false);
   const [keepAwake, setKeepAwake] = useSetting("terminal.keepAwake", true);
-  const toast = useUi((s) => s.toast);
-  const [city, setCity] = useSetting("weather.city", "");
-  const [cityDraft, setCityDraft] = useState<string | null>(null);
   return (
     <>
       <Group title="Apariencia">
@@ -88,21 +87,13 @@ function General() {
         <Toggle checked={keepAwake} onChange={(v) => { setKeepAwake(v); void app.platform.setKeepAwake(v).catch(reportError); }} label="Mantener activo mientras la IA trabaja" />
         <Button size="sm" onClick={() => void app.platform.openPowerOptions().catch(reportError)}>Abrir Opciones de energía</Button>
       </Group>
-      <Group title="Tiempo" desc="Ciudad para la tarjeta del tiempo de Inicio (Open-Meteo, sin GPS ni IP: solo se envía el nombre de la ciudad).">
-        <Input aria-label="Ciudad" placeholder="Ciudad, p. ej. Madrid" value={cityDraft ?? city} onChange={(e) => setCityDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={() => { if (cityDraft !== null) setCity(cityDraft.trim()); setCityDraft(null); }} />
-      </Group>
-      <Group title="Música" desc="Control de Spotify desde Inicio con la extensión de Spicetify (debe estar instalado). Instalarla reinicia Spotify. El servidor de Zinc solo escucha en 127.0.0.1 y exige un token.">
-        <Button size="sm" onClick={() => void (async () => {
-          if (!(await confirmDialog("Esto copia la extensión de Zinc a Spicetify y ejecuta «spicetify apply», que reinicia Spotify. ¿Continuar?", { confirmText: "Instalar en Spotify" }))) return;
-          toast(await app.platform.musicInstall(), "success");
-        })().catch(reportError)}>Instalar en Spotify</Button>
-      </Group>
       <Group title="Idioma"><p className="text-xs text-muted">Español. Los textos de la interfaz están centralizados para facilitar futuras traducciones.</p></Group>
     </>
   );
 }
 
 function VoiceSettings() {
+  const [prefs, setPrefs] = useVoicePrefs();
   const toast = useUi((s) => s.toast);
   const status = useData(() => app.platform.voiceStatus(), []);
   const [model, setModel] = useSetting("voice.model", "base");
@@ -121,7 +112,11 @@ function VoiceSettings() {
         <p className="text-xs text-muted">{ready ? "Instalado." : "Sin instalar."}</p>
         {!ready && <Button size="sm" icon={Download} disabled={busy} onClick={() => void install()}>{busy ? "Descargando…" : "Descargar dictado"}</Button>}
       </Group>
-      <Group title="Leer en voz alta" desc="Usa las voces de Windows (Configuración de Windows → Hora e idioma → Voz). Hace falta una voz en español."><span /></Group>
+      <Group title="Voz y lectura" desc="Usa las voces de Windows (Configuración de Windows → Hora e idioma → Voz). También se cambia en el Asistente, con «Modo voz».">
+        <VoiceControls prefs={prefs} set={setPrefs} />
+        <p className="text-xs text-muted">«Llamar» y «Escuchar Ok Jarvis» se activan en la vista Voz, con su propio interruptor: nunca arrancan solos ni con Windows, y mientras el micrófono esté abierto se ve un indicador rojo en la barra de título y en la bandeja.</p>
+        <Button size="sm" onClick={() => useUi.getState().go({ view: "voice" })}>Ir a Voz</Button>
+      </Group>
     </>
   );
 }
@@ -180,9 +175,12 @@ function AiSettings() {
                   {keys.data?.[p] && <Button variant="danger" icon={Trash2} onClick={async () => { if (await confirmDialog(`¿Eliminar la clave de ${PROVIDER_NAME[p]} del Administrador de credenciales?`)) { await app.platform.secretDelete(`ai.${p}`).catch(reportError); setProv(p, { enabled: false }); keys.reload(); } }}>Eliminar</Button>}
                 </div>
               ) : (
-                <Field label="URL local de Ollama" hint="Solo se admite localhost con puerto explícito.">
-                  <Input defaultValue={pc.baseUrl} onBlur={(e) => setProv(p, { baseUrl: e.target.value.trim() || "http://localhost:11434" })} />
-                </Field>
+                <>
+                  <Field label="URL local de Ollama" hint="Solo se admite localhost con puerto explícito.">
+                    <Input defaultValue={pc.baseUrl} onBlur={(e) => setProv(p, { baseUrl: e.target.value.trim() || "http://localhost:11434" })} />
+                  </Field>
+                  <OllamaStart always />
+                </>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Modelo por defecto" hint={pc.models.length ? `${pc.models.length} modelos en la lista` : "Pulsa «Comprobar conexión» para obtener los modelos reales del proveedor."}>
@@ -382,7 +380,7 @@ function Data() {
 
 const SHORTCUTS: [string, string][] = [
   ["Ctrl+K / Ctrl+P", "Buscar y paleta de comandos"], ["Ctrl+Mayús+N", "Captura rápida"], ["Ctrl+N", "Nueva nota"], ["Ctrl+B", "Plegar barra lateral"],
-  ["Ctrl+.", "Panel contextual"], ["Alt+← / Alt+→", "Atrás / adelante"], ["Ctrl+1…9", "Ir a una sección"], ["Ctrl+S", "Guardar nota"],
+  ["Ctrl+.", "Panel contextual"], ["Alt+← / Alt+→", "Atrás / adelante"], ["Ctrl+1…9", "Ir a una sección"], ["Ctrl+Mayús+M", "Ir a Voz (micrófono)"], ["Ctrl+S", "Guardar nota"],
   ["Ctrl+E", "Alternar edición / vista previa"], ["Ctrl+clic en [[enlace]]", "Abrir nota enlazada"], ["Ctrl+C / Ctrl+V (terminal)", "Copiar selección / pegar"],
 ];
 function Shortcuts() {

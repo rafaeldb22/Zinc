@@ -2,7 +2,7 @@
 // dimmed when the window loses focus. The window has no native decorations (tauri.conf.json).
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ChevronLeft, ChevronRight, Copy, Minus, PanelRight, Search, Square, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Minus, MicOff, PanelRight, Search, Square, X } from "lucide-react";
 import { cx, IconButton } from "./kit";
 import { useUi } from "./store";
 import { Notifications } from "./shell";
@@ -18,6 +18,21 @@ function WinButton({ label, onClick, danger, children }: { label: string; onClic
   );
 }
 
+
+/** Permanent while the microphone is open for «Llamar» / «Ok Jarvis», in every view: where it is and a one-click off switch. */
+function MicIndicator() {
+  const listening = useUi((s) => s.listening), go = useUi((s) => s.go), off = useUi((s) => s.requestListenOff);
+  if (listening === "off") return null;
+  const what = listening === "wake" ? "esperando «Ok Jarvis»" : "llamada";
+  return (
+    <div className="flex items-center gap-1 mr-1 rounded-full border border-danger/50 bg-danger/10 pl-2">
+      <button type="button" onClick={() => go({ view: "voice" })} aria-label={`Micrófono abierto (${what}): ir a Voz`} title="Micrófono abierto: ir a Voz" className="flex items-center gap-1.5 text-[11px] text-fg">
+        <span className="h-2 w-2 rounded-full bg-danger z-rec" aria-hidden />Micrófono abierto
+      </button>
+      <IconButton icon={MicOff} label="Apagar el micrófono" onClick={off} className="h-6 w-6 text-danger" />
+    </div>
+  );
+}
 
 /** Checks GitHub Releases (latest.json) and offers a one-click update. */
 export function TitleBar() {
@@ -51,6 +66,7 @@ export function TitleBar() {
           <kbd className="ml-auto text-[10.5px]">Ctrl K</kbd>
         </button>
       </div>
+      <MicIndicator />
       <UpdateButton />
       <Notifications />
       <IconButton icon={PanelRight} label="Panel contextual (Ctrl+.)" active={rightPanel} onClick={toggleRight} />

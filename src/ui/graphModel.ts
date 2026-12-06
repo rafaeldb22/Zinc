@@ -15,7 +15,7 @@ export interface GraphSettings {
   depth: number;
   shape: GraphShape;
   /** 3D "Universo" view instead of the 2D graph, and how its particle clouds are grouped. */
-  universe: boolean; universeBy: UniverseBy;
+  universe: boolean; universeBy: UniverseBy; universeShape: UniverseShape;
 }
 export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   search: "", tags: false, tasks: false, events: false, orphans: true, missing: false, suggested: false,
@@ -24,7 +24,7 @@ export const DEFAULT_GRAPH_SETTINGS: GraphSettings = {
   gravity: 1, repulsion: 10, linkStrength: 1, slowDown: 2,
   depth: 1,
   shape: "organic",
-  universe: false, universeBy: "folder",
+  universe: false, universeBy: "folder", universeShape: "sphere",
 };
 
 // Palette in the spirit of the reference: muted yellow, purple and pink nodes on dark, teal links.
@@ -137,7 +137,7 @@ export function buildGraph({ data, settings: s, tagsByRef = new Map(), projectNa
     const a = Math.random() * Math.PI * 2, r = Math.random() * 100;
     const level = levelOf(n);
     g.addNode(n.id, {
-      label: shortLabel(n.label), title: n.title ?? n.label, level, type0: n.type, folder: n.folder, projectId: n.projectId,
+      label: shortLabel(n.label), title: n.title ?? n.label, level, createdAt: n.createdAt, type0: n.type, folder: n.folder, projectId: n.projectId,
       x: n.x ?? Math.cos(a) * r, y: n.y ?? Math.sin(a) * r, fixed: n.pinned, pinned: n.pinned, hadPosition: n.x !== null,
       size: (5 + Math.sqrt(degree) * 2.5) * s.nodeSize * (level ? LEVEL_SIZE[level]! : 1) * (n.id === center ? 1.6 : 1),
       color: TYPE_COLOR[n.type] ?? "#888", degree,
@@ -297,6 +297,54 @@ export const UNIVERSE_PALETTE = ["#ff9ec7", "#ffb38a", "#ffd27a", "#d4f08a", "#9
 export type UniverseBy = "folder" | "project";
 export interface UniverseGroup { key: string; color: string; count: number; center: [number, number, number]; radius: number }
 export type Vec3 = [number, number, number];
+/** How the universe is arranged: how each cloud is shaped (sphere, galaxy, cube) or the whole thing by creation date (spiral, year rings). */
+export type UniverseShape = "sphere" | "galaxy" | "cube" | "spiral" | "rings";
+export const UNIVERSE_SHAPES: { id: UniverseShape; label: string }[] = [
+  { id: "sphere", label: "Planeta" }, { id: "galaxy", label: "Galaxia" }, { id: "cube", label: "Cubo" },
+  { id: "spiral", label: "Espiral temporal" }, { id: "rings", label: "Anillos de año" },
+];
+
+/** Volume-preserving reshaping of a ball-shaped cloud (rho = distance of the node from the middle, rmax = cloud radius). */
+function reshape([x, y, z]: Vec3, shape: UniverseShape, rmax: number): Vec3 {
+  if (shape === "galaxy") { // flat disc with spiral arms: squash y by k, widen x/z by a little more than 1/sqrt(k) so nodes keep apart, twist more the further out
+    const k = 0.3, s = 1.3 / Math.sqrt(k), a = (1.6 * Math.hypot(x, y, z)) / (rmax || 1), c = Math.cos(a), n = Math.sin(a);
+    return [(x * c - z * n) * s, y * k, (x * n + z * c) * s];
+  }
+  if (shape === "cube") { const f = (0.806 * Math.hypot(x, y, z)) / (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) || 1); return [x * f, y * f, z * f]; }
+  return [x, y, z];
+}
+
+/**
+ * Whole-universe shapes by creation date (keys without a date go last): a helix tube that grows with time, or one
+ * flat ring per year (angle = order within the year). Nodes sit in a small disc across the tube so they do not overlap.
+ */
+export function timeLayout(g: Graph, shape: "spiral" | "rings"): Map<string, Vec3> {
+  const created = (k: string) => String(g.getNodeAttribute(k, "createdAt") ?? "");
+  const keys = g.nodes().sort((a, b) => (created(a) || "~").localeCompare(created(b) || "~") || a.localeCompare(b));
+  const N = keys.length, out = new Map<string, Vec3>();
+  if (!N) return out;
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5)), PER = 5;
+  const spacing = (2.6 * keys.reduce((s, k) => s + ((g.getNodeAttribute(k, "size") as number) || 1), 0)) / N;
+  const cross = (j: number): [number, number] => { const r = spacing * 0.9 * Math.sqrt(((j % PER) + 0.5) / PER), a = j * GOLDEN; return [Math.cos(a) * r, Math.sin(a) * r]; };
+  if (shape === "spiral") {
+    const L = (N / PER) * spacing, turns = Math.min(7, Math.max(2, N / 80)), R = Math.max(3 * spacing, L / (2 * Math.PI * turns) / 1.2), H = L * 0.5;
+    keys.forEach((k, i) => {
+      const t = Math.floor(i / PER) / Math.max(1, N / PER), a = t * turns * 2 * Math.PI, [dr, dy] = cross(i);
+      out.set(k, [Math.cos(a) * (R + dr), (t - 0.5) * H + dy, Math.sin(a) * (R + dr)]);
+    });
+    return out;
+  }
+  const years = new Map<string, string[]>();
+  for (const k of keys) { const y = created(k).slice(0, 4) || "—"; (years.get(y) ?? years.set(y, []).get(y)!).push(k); }
+  let prev = 0, yi = 0;
+  const ny = years.size;
+  for (const ks of years.values()) {
+    const R = Math.max(((ks.length / PER) * spacing) / (2 * Math.PI), prev + 3 * spacing, 4 * spacing);
+    ks.forEach((k, i) => { const a = (i / ks.length) * 2 * Math.PI, [dr, dy] = cross(i); out.set(k, [Math.cos(a) * (R + dr), (yi - (ny - 1) / 2) * spacing * 0.8 + dy, Math.sin(a) * (R + dr)]); });
+    prev = R; yi++;
+  }
+  return out;
+}
 
 /** Group of a node: its top-level folder, or the name of its project. */
 export function universeGroupOf(a: { folder?: string; projectId?: string | null; type0?: string; label?: string }, by: UniverseBy, projectNames: Map<string, string> = new Map()): string {
@@ -308,7 +356,7 @@ export function universeGroupOf(a: { folder?: string; projectId?: string | null;
  * 3D positions: one ball per group (biggest nodes in the middle, low-discrepancy spread outwards, spacing from
  * node sizes and minGap like the 2D view); group centres on a Fibonacci sphere, wide enough that no clouds overlap.
  */
-export function universeLayout(g: Graph, by: UniverseBy, projectNames: Map<string, string> = new Map()): { pos: Map<string, Vec3>; group: Map<string, string>; groups: UniverseGroup[] } {
+export function universeLayout(g: Graph, by: UniverseBy, projectNames: Map<string, string> = new Map(), shape: UniverseShape = "sphere"): { pos: Map<string, Vec3>; group: Map<string, string>; groups: UniverseGroup[] } {
   const members = new Map<string, string[]>(), group = new Map<string, string>();
   g.forEachNode((k, a) => { const key = universeGroupOf(a, by, projectNames); group.set(k, key); (members.get(key) ?? members.set(key, []).get(key)!).push(k); });
   const size = (k: string) => (g.getNodeAttribute(k, "size") as number) || 1;
@@ -330,8 +378,10 @@ export function universeLayout(g: Graph, by: UniverseBy, projectNames: Map<strin
       });
       radius = r + m; prev = m; i += take.length;
     }
+    if (shape !== "sphere") { const r0 = radius; radius = 0; for (const k of ks) { const p = reshape(local.get(k)!, shape, r0); local.set(k, p); radius = Math.max(radius, Math.hypot(...p) + size(k)); } }
     return { key, color: UNIVERSE_PALETTE[gi % UNIVERSE_PALETTE.length]!, count: ks.length, center: [0, 0, 0] as Vec3, radius };
   });
+  if (shape === "spiral" || shape === "rings") return timeLayoutResult(g, shape, group, groups);
   // Unit directions on a Fibonacci sphere, then the smallest radius that keeps every pair of clouds apart (+15 %).
   const n = groups.length;
   const dir = groups.map((_, i): Vec3 => { const z = 1 - (2 * (i + 0.5)) / n, rho = Math.sqrt(1 - z * z), t = i * GOLDEN; return [Math.cos(t) * rho, Math.sin(t) * rho, z]; });
@@ -341,6 +391,23 @@ export function universeLayout(g: Graph, by: UniverseBy, projectNames: Map<strin
   const byKey = new Map(groups.map((gr) => [gr.key, gr]));
   const pos = new Map<string, Vec3>();
   for (const [k, p] of local) { const c = byKey.get(group.get(k)!)!.center; pos.set(k, [c[0] + p[0], c[1] + p[1], c[2] + p[2]]); }
+  return { pos, group, groups };
+}
+
+/** Moves every value of `cur` a fraction `k` of the way to `target` (in place); returns the largest distance there was before moving. */
+export function easeToward(cur: Float32Array, target: Float32Array, k: number): number {
+  let diff = 0;
+  for (let j = 0; j < cur.length; j++) { const d = target[j]! - cur[j]!; cur[j] = cur[j]! + d * k; diff = Math.max(diff, Math.abs(d)); }
+  return diff;
+}
+
+/** Time shapes: positions from the dates; each group's centre and radius come from where its nodes ended up. */
+function timeLayoutResult(g: Graph, shape: "spiral" | "rings", group: Map<string, string>, groups: UniverseGroup[]) {
+  const pos = timeLayout(g, shape), sum = new Map<string, Vec3>(groups.map((gr) => [gr.key, [0, 0, 0]]));
+  for (const [k, p] of pos) { const s = sum.get(group.get(k)!)!; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; }
+  for (const gr of groups) { const s = sum.get(gr.key)!; gr.center = [s[0] / gr.count, s[1] / gr.count, s[2] / gr.count]; gr.radius = 0; }
+  const byKey = new Map(groups.map((gr) => [gr.key, gr]));
+  for (const [k, p] of pos) { const gr = byKey.get(group.get(k)!)!; gr.radius = Math.max(gr.radius, Math.hypot(p[0] - gr.center[0], p[1] - gr.center[1], p[2] - gr.center[2]) + ((g.getNodeAttribute(k, "size") as number) || 1)); }
   return { pos, group, groups };
 }
 

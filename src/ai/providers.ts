@@ -12,10 +12,20 @@ function fail(provider: ProviderId, status: number, body: string): never {
   throw new ProviderError(`${provider} HTTP ${status}: ${typeof msg === "string" ? msg : JSON.stringify(msg)}`, provider, status, retryable);
 }
 
+export const OLLAMA_DOWN = "Ollama no está en marcha: ábrelo o ejecuta `ollama serve`. También puedes elegir otro servicio en Ajustes > IA.";
+
+/** A refused connection to Ollama means it is not running: say what to do instead of the raw transport error. */
+export function friendly(provider: ProviderId, e: unknown): string {
+  const m = String(e);
+  if (provider === "ollama" && !/HTTP \d+/.test(m) && /error sending request|connection refused|refused|connect|os error 10061|tcp/i.test(m))
+    return OLLAMA_DOWN;
+  return m;
+}
+
 async function call(http: Http, provider: ProviderId, method: "GET" | "POST", path: string, body?: unknown, base_url?: string) {
   let r;
   try { r = await http.aiRequest({ provider, method, path, body, base_url }); }
-  catch (e) { throw new ProviderError(String(e), provider, null, !/clave API/.test(String(e))); }
+  catch (e) { throw new ProviderError(friendly(provider, e), provider, null, !/clave API/.test(String(e))); }
   if (r.status >= 400) fail(provider, r.status, r.body);
   return JSON.parse(r.body);
 }
@@ -42,7 +52,7 @@ async function sse(http: Http, provider: ProviderId, path: string, body: unknown
   catch (e) {
     const m = String(e).match(/HTTP (\d+)/);
     const status = m ? Number(m[1]) : null;
-    throw new ProviderError(String(e), provider, status, status === null || status === 429 || status >= 500);
+    throw new ProviderError(friendly(provider, e), provider, status, status === null || status === 429 || status >= 500);
   }
   split.end();
   if (streamError) throw streamError;

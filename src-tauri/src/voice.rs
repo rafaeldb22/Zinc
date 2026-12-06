@@ -12,7 +12,7 @@ use std::process::Command;
 use std::time::Duration;
 use tauri::State;
 
-struct Asset { url: &'static str, sha256: &'static str, size: u64 }
+pub(crate) struct Asset { pub url: &'static str, pub sha256: &'static str, pub size: u64 }
 
 const BINARY: Asset = Asset {
     url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
@@ -29,13 +29,13 @@ fn model(name: &str) -> Option<Asset> {
 
 const MAX_WAV: usize = 20 * 1024 * 1024;
 
-fn dir(p: &Paths) -> PathBuf { p.data_dir.join("voice") }
+pub(crate) fn dir(p: &Paths) -> PathBuf { p.data_dir.join("voice") }
 fn cli(p: &Paths) -> PathBuf { dir(p).join("bin").join("whisper-cli.exe") }
 fn model_file(p: &Paths, name: &str) -> PathBuf { dir(p).join(format!("ggml-{name}.bin")) }
 
 /// Streams `a.url` into `dest`, hashing as it goes; the file only appears under its final name if size and hash match.
 /// Any failure leaves no `.part` behind.
-async fn download(a: &Asset, dest: &PathBuf) -> Result<(), String> {
+pub(crate) async fn download(a: &Asset, dest: &PathBuf) -> Result<(), String> {
     let tmp = dest.with_extension("part");
     let r = fetch(a, &tmp).await;
     if r.is_err() { let _ = std::fs::remove_file(&tmp); return r; }
@@ -81,7 +81,7 @@ pub async fn voice_install(p: State<'_, Paths>, model_name: String) -> Result<()
         // Extract into bin.tmp and rename only when whisper-cli.exe is there, so a half install never looks installed.
         let (tmp, bin) = (root.join("bin.tmp"), root.join("bin"));
         let _ = std::fs::remove_dir_all(&tmp);
-        let mut c = Command::new("powershell");
+        let mut c = Command::new(crate::proc::powershell());
         c.args(["-NoProfile", "-NonInteractive", "-Command", "Expand-Archive -LiteralPath $env:ZINC_ZIP -DestinationPath $env:ZINC_OUT -Force"]).env("ZINC_ZIP", &zip).env("ZINC_OUT", &tmp);
         let out = tauri::async_runtime::spawn_blocking(move || crate::proc::run_limited(c, Duration::from_secs(120))).await.map_err(|e| e.to_string())??;
         let _ = std::fs::remove_file(&zip);
@@ -103,6 +103,15 @@ fn clean(out: &str) -> String {
     out.lines().map(str::trim).filter(|l| !l.is_empty() && !marker(l)).collect::<Vec<_>>().join(" ")
 }
 
+/// Deletes `dictado*.wav` files (the audio is only on disk while whisper reads it; these are leftovers).
+fn sweep_wavs(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("dictado") && n.ends_with(".wav") { let _ = std::fs::remove_file(e.path()); }
+    }
+}
+
 #[tauri::command]
 pub async fn voice_transcribe(p: State<'_, Paths>, wav_b64: String, model_name: String) -> Result<String, String> {
     model(&model_name).ok_or("modelo no válido")?;
@@ -110,8 +119,13 @@ pub async fn voice_transcribe(p: State<'_, Paths>, wav_b64: String, model_name: 
     if wav.len() > MAX_WAV || !wav.starts_with(b"RIFF") { return Err("Audio no válido".into()); }
     let (exe, mfile) = (cli(&p), model_file(&p, &model_name));
     if !exe.exists() || !mfile.exists() { return Err("Falta descargar whisper.cpp en Configuración → Voz".into()); }
-    let tmp = dir(&p).join("dictado.wav");
-    std::fs::write(&tmp, wav).map_err(|e| e.to_string())?;
+    let d = dir(&p);
+    static SWEEP: std::sync::Once = std::sync::Once::new();
+    SWEEP.call_once(|| sweep_wavs(&d)); // leftovers of a run that was killed half-way
+    // One file per transcription: the Terminal's dictation, «Llamar» and the Voz view can overlap.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = d.join(format!("dictado-{}-{}.wav", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    if let Err(e) = std::fs::write(&tmp, wav) { let _ = std::fs::remove_file(&tmp); return Err(e.to_string()); }
     let out = tauri::async_runtime::spawn_blocking(move || {
         let mut c = Command::new(exe);
         c.args(["-m"]).arg(mfile).args(["-l", "es", "-nt", "-np", "-f"]).arg(&tmp);
@@ -141,6 +155,16 @@ mod tests {
         assert!(checks_out(a.size, a.sha256, &a));
         assert!(!checks_out(a.size - 1, a.sha256, &a));
         assert!(!checks_out(a.size, &hex::encode(Sha256::digest(b"otro")), &a));
+    }
+
+    #[test]
+    fn sweep_removes_only_dictation_wavs() {
+        let d = std::env::temp_dir().join(format!("zinc-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for n in ["dictado.wav", "dictado-1-2.wav", "ggml-base.bin"] { std::fs::write(d.join(n), b"x").unwrap(); }
+        sweep_wavs(&d);
+        assert!(!d.join("dictado.wav").exists() && !d.join("dictado-1-2.wav").exists() && d.join("ggml-base.bin").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

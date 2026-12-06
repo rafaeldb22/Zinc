@@ -277,3 +277,24 @@ describe("conversations", () => {
     expect(await c.listConversations(db)).toEqual([]);
   });
 });
+
+describe("friendly", () => {
+  it("explains a refused Ollama connection and leaves other errors alone", async () => {
+    const { friendly } = await import("../src/ai/providers");
+    expect(friendly("ollama", "error sending request for url (http://localhost:11434/api/chat)")).toMatch(/ollama serve/);
+    expect(friendly("ollama", "ollama HTTP 404: model not found")).toContain("404");
+    expect(friendly("gemini", "error sending request")).toBe("error sending request");
+  });
+});
+
+describe("Ollama start helpers", () => {
+  it("ties the error text to isOllamaDown and validates the port", async () => {
+    const { isOllamaDown, ollamaPort } = await import("../src/ui/OllamaStart");
+    const { friendly } = await import("../src/ai/providers");
+    expect(isOllamaDown(friendly("ollama", "error sending request"))).toBe(true);
+    expect(isOllamaDown("ollama HTTP 500")).toBe(false);
+    expect(ollamaPort("http://localhost:11500")).toBe(11500);
+    expect(ollamaPort("http://localhost")).toBeUndefined();
+    expect(ollamaPort("nonsense")).toBeUndefined();
+  });
+});

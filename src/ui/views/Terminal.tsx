@@ -7,11 +7,13 @@ import { listen } from "@tauri-apps/api/event";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { Check, ChevronDown, Cpu, FolderOpen, History, Palette, Play, Plus, RotateCcw, Sparkles, Users, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, Cpu, FolderOpen, History, Palette, Play, Plus, RotateCcw, Sparkles, Users, X } from "lucide-react";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { app } from "../../app";
 import { useData } from "../hooks";
 import { reportError, useUi } from "../store";
+import { VoicePanel } from "../VoicePanel";
+import { cleanDictation } from "../speech";
 import { Button, cx, IconButton, Input, Modal, Segmented, TextArea, Toggle } from "../kit";
 import { listAutomations, updateAutomation } from "../../automations/engine";
 import { token } from "../theme";
@@ -326,6 +328,8 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
   const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
   const cwdRef = useRef<string | null>(null);
   const current = useRef<Channel<string> | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const toast = useUi((s) => s.toast);
   const route = useUi((s) => s.route);
   // A tab opened later must not replay the route that opened the first one (e.g. «Abrir Claude Code»).
   const mountRoute = useRef(first ? null : route);
@@ -437,6 +441,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
           ) : <span className="hidden lg:inline text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
           <ThemePicker value={scheme} onChange={pickScheme} />
           <IconButton icon={FolderOpen} label="Abrir la carpeta" onClick={() => { const d = cwd ?? vaultDir.data; if (d) void openPath(d).catch(reportError); }} />
+          <IconButton icon={AudioLines} label="Dictado por voz" aria-pressed={voiceOpen} active={voiceOpen} onClick={() => setVoiceOpen((o) => !o)} />
           <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).then(() => term.current?.focus()).catch(reportError)} />
         </div>
       </div>
@@ -452,6 +457,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
         </div>
         {start?.shared && <TeamMailbox team={start.teamId} panes={teamPanes(start)} />}
       </div>
+      {voiceOpen && active && <VoicePanel mode="terminal" onText={(t) => { const clean = cleanDictation(t); if (!clean) return; if (pty.current === null) { toast("Inicia la terminal antes de dictar", "error"); return; } void invoke("pty_write", { id: pty.current, data: clean }).then(() => term.current?.focus()).catch(reportError); }} />}
       <div className="h-7 shrink-0 flex items-center gap-2 px-3 border-t border-line text-[11px] text-faint bg-bg">
         {running && active && <AgentLimits tool={running} />}
         <span className="min-w-0 truncate" title={cwd ?? undefined}>{cwd ? <>Trabajando en <code className="text-muted">{cwd}</code>: la IA cambia el repositorio y sigue guardando notas y tareas en la bóveda. Revisa los cambios en GitHub → Cambios.</> : <>Usa tu suscripción: la IA lee <code className="text-muted">CLAUDE.md</code>/<code className="text-muted">AGENTS.md</code> de la bóveda y guarda sola notas, tareas, proyectos y objetivos, que aparecen en Zinc al instante.</>}</span>

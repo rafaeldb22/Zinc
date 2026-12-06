@@ -2,11 +2,12 @@ import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Upload, Link2, Plus, Folder, Star, Clock, Archive, Library as LibIcon, Tag as TagIcon, FileText, FileCode, Image, File, Lightbulb, Layers, Trash2, Search } from "lucide-react";
 import { app } from "../../app";
-import { listDocs, updateDoc, createDoc, type DocKind, type DocSummary, type DocFilter } from "../../core/services/documents";
+import { listDocs, updateDoc, type DocKind, type DocSummary, type DocFilter } from "../../core/services/documents";
 import { listTags, listCollections, createCollection, deleteCollection, addToCollection } from "../../core/services/tags";
 import { search } from "../../core/services/search";
 import { useData, useDebounced } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
+import { newNote } from "../newNote";
 import { Badge, Button, confirmDialog, cx, Empty, Header, IconButton, Input, Modal, relTime, Select, Split } from "../kit";
 import { draggable } from "../dnd";
 import { importLink, pickAndImport } from "../importer";
@@ -85,7 +86,7 @@ function ScopeTree({ scope, onScope }: { scope: Scope; onScope: (s: Scope) => vo
 }
 
 function DocList({ scope }: { scope: Scope }) {
-  const { go, toast } = useUi();
+  const { toast } = useUi();
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<DocKind | "">("");
   const [order, setOrder] = useState<NonNullable<DocFilter["order"]>>("updated");
@@ -131,7 +132,7 @@ function DocList({ scope }: { scope: Scope }) {
         {scope.kind === "collection" && <IconButton icon={Trash2} label="Eliminar colección" onClick={async () => { if (await confirmDialog(`¿Eliminar la colección «${scope.name}»? Los documentos no se borran.`)) await deleteCollection(app.db, scope.id).catch(reportError); }} />}
         <Button icon={Link2} onClick={() => setLinkOpen(true)}>Guardar enlace</Button>
         <Button icon={Upload} onClick={() => void pickAndImport(scope.kind === "folder" ? { folder: scope.folder } : {}).catch(reportError)}>Importar</Button>
-        <Button variant="primary" icon={Plus} onClick={() => void createDoc(app.db, { title: "Nueva nota", folder: scope.kind === "folder" ? scope.folder : "" }).then((d) => go({ view: "notes", id: d.id })).catch(reportError)}>Nota</Button>
+        <Button variant="primary" icon={Plus} onClick={() => void newNote(scope.kind === "folder" ? scope.folder : undefined)}>Nota</Button>
       </Header>
       <div className="flex items-center gap-2 px-4 py-2 border-b border-line">
         <div className="relative flex-1 max-w-sm">

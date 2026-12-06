@@ -73,7 +73,7 @@ export default function Tasks() {
                       <div key={t.id} {...draggable({ type: "task", id: t.id }, t.title, (zone) => { if (zone.startsWith("status:")) void updateTask(app.db, t.id, { status: zone.slice(7) as TaskStatus }).catch(reportError); })}
                         onClick={() => go({ view: "tasks", id: t.id })}
                         className={cx("rounded-z border bg-surface px-2.5 py-2 text-[13px] cursor-default hover:border-accent/50", t.id === selected ? "border-accent" : "border-line")}>
-                        <div className={cx(t.status === "done" && "line-through text-muted")}>{t.title}</div>
+                        <div><span data-done={t.status === "done"} className="z-strike">{t.title}</span>{t.status === "done" && <span className="sr-only"> (hecha)</span>}</div>
                         <div className="flex items-center gap-1.5 mt-1">
                           {t.priority < 2 && <Badge tone={PRIO_TONE[t.priority]}>{PRIORITY_LABEL[t.priority]}</Badge>}
                           {t.due_date && <span className={cx("text-[11px]", t.due_date < localDate() && t.status !== "done" ? "text-danger" : "text-faint")}>{fmtDate(t.due_date)}</span>}
@@ -97,10 +97,10 @@ function TaskRow({ t, active, onOpen }: { t: Task; active: boolean; onOpen: () =
   const done = t.status === "done";
   const overdue = !done && t.due_date && t.due_date.slice(0, 10) < localDate();
   return (
-    <li className={cx("flex items-center gap-2 h-9 px-4 border-b border-line/60 hover:bg-surface", active && "bg-surface")}>
-      <IconButton icon={done ? SquareCheck : Square} label={done ? "Marcar como pendiente" : "Completar"} className={cx("h-6 w-6", done && "text-ok")}
+    <li data-done={done} className={cx("flex items-center gap-2 h-9 px-4 border-b border-line/60 hover:bg-surface", active && "bg-surface")}>
+      <IconButton icon={done ? SquareCheck : Square} label={done ? "Marcar como pendiente" : "Completar"} className={cx("z-tick h-6 w-6", done && "text-ok")} data-done={done}
         onClick={() => void updateTask(app.db, t.id, { status: done ? "todo" : "done" }).catch(reportError)} />
-      <button type="button" onClick={onOpen} className={cx("flex-1 min-w-0 truncate text-left", done && "line-through text-muted")}>{t.title}</button>
+      <button type="button" onClick={onOpen} className="flex-1 min-w-0 truncate text-left"><span data-done={done} className="z-strike">{t.title}</span>{done && <span className="sr-only"> (hecha)</span>}</button>
       {t.recurrence && <Repeat size={12} className="text-faint" aria-label="Recurrente" />}
       {t.status === "doing" && <Badge tone="accent">En curso</Badge>}
       {t.status === "waiting" && <Badge>En espera</Badge>}

@@ -13,6 +13,8 @@ import { useData } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
 import { Badge, Button, confirmDialog, cx, Empty, Header, IconButton, Input, Markdown, Modal, relTime, Select, fmtDate } from "../kit";
 import { refLabels, REF_KIND_LABEL } from "../refs";
+import { folderFilter } from "../../core/services/documents";
+import { newNote } from "../newNote";
 
 export const PRIVACY_LABEL: Record<Privacy, string> = {
   public: "Público", private: "Privado", confidential: "Confidencial", local_only: "Solo local", excluded: "Excluido de la IA",
@@ -45,26 +47,27 @@ export default function Notes() {
   return (
     <div className="flex flex-col h-full min-h-0">
       <Tabs active={id} tabs={tabs} onClose={closeTab} onPick={(t) => go({ view: "notes", id: t })} />
-      <NoteEditor key={id} id={id} />
+      <div key={id} className="z-fade flex flex-col flex-1 min-h-0"><NoteEditor id={id} /></div>
     </div>
   );
 }
 
 function NoNote() {
-  const go = useUi((s) => s.go);
-  const recent = useData(() => app.db.query<{ id: string; title: string; updated_at: string }>("SELECT id, title, updated_at FROM documents WHERE kind IN ('note','idea') AND archived = 0 ORDER BY updated_at DESC LIMIT 2000"), ["documents"]);
-  const create = async () => { try { const d = await createDoc(app.db, { title: "Nueva nota" }); go({ view: "notes", id: d.id }); } catch (e) { reportError(e); } };
+  const go = useUi((s) => s.go), arg = useUi((s) => s.route.arg);
+  const folder = arg?.startsWith("folder:") ? arg.slice(7) : ""; // set by the folders of the sidebar
+  const recent = useData(() => app.db.query<{ id: string; title: string; updated_at: string }>(`SELECT id, title, updated_at FROM documents WHERE kind IN ('note','idea') AND archived = 0 ${folder ? `AND ${folderFilter(folder).sql}` : ""} ORDER BY updated_at DESC LIMIT 2000`, folder ? folderFilter(folder).params : []), ["documents"], [folder]);
+  const create = () => newNote(folder);
   return (
     <>
-      <Header title="Notas"><Button variant="primary" icon={Plus} onClick={() => void create()}>Nueva nota</Button></Header>
+      <Header title={folder ? `Notas · ${folder}` : "Notas"}><Button variant="primary" icon={Plus} onClick={() => void create()}>Nueva nota</Button></Header>
       {!recent.data?.length ? (
         <Empty icon={NotebookPen} title="Aún no hay notas" action={<Button variant="primary" icon={Plus} onClick={() => void create()}>Crear la primera nota</Button>}>
           Escribe en Markdown, enlaza otras notas con [[Título]] y añade etiquetas con #etiqueta.
         </Empty>
       ) : (
         <ul className="p-2 overflow-auto">
-          {recent.data.map((d) => (
-            <li key={d.id}><button type="button" onClick={() => go({ view: "notes", id: d.id })} className="flex w-full items-center h-8 px-3 rounded-z hover:bg-surface-2 text-left">
+          {recent.data.map((d, n) => (
+            <li key={d.id} className="z-cascade" style={{ "--d": `${Math.round(480 * (1 - (1 - Math.min(n, 12) / 12) ** 2))}ms` } as React.CSSProperties}><button type="button" onClick={() => go({ view: "notes", id: d.id })} className="z-row flex w-full items-center h-8 px-3 rounded-z hover:bg-surface-2 text-left">
               <span className="truncate">{d.title}</span><span className="ml-auto text-[11px] text-faint">{relTime(d.updated_at)}</span>
             </button></li>
           ))}
@@ -84,10 +87,11 @@ function Tabs({ active, tabs, onClose, onPick }: { active: string; tabs: string[
   return (
     <div role="tablist" className="flex h-8 border-b border-line bg-sidebar overflow-x-auto shrink-0">
       {tabs.map((t) => (
-        <div key={t} role="tab" aria-selected={t === active} onClick={() => onPick(t)} onAuxClick={(e) => { if (e.button === 1) onClose(t); }}
-          className={cx("group flex items-center gap-1 pl-3 pr-1 max-w-[200px] border-r border-line text-xs cursor-default", t === active ? "bg-bg text-fg" : "text-muted hover:text-fg")}>
+        <div key={t} role="tab" aria-selected={t === active} onClick={() => onPick(t)} onAuxClick={(e) => { if (e.button === 1) onClose(t); }} tabIndex={0}
+          onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(t); } else if (e.key === "Delete") onClose(t); }}
+          className={cx("z-tab group flex items-center gap-1 pl-3 pr-1 max-w-[200px] border-r border-line text-xs cursor-default", t === active ? "bg-bg text-fg" : "text-muted hover:text-fg")} data-active={t === active}>
           <span className="truncate">{titles.data?.get(t) ?? "…"}</span>
-          <IconButton icon={X} label="Cerrar pestaña" className="h-5 w-5 opacity-0 group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); onClose(t); }} />
+          <IconButton icon={X} label="Cerrar pestaña" className="h-5 w-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={(e) => { e.stopPropagation(); onClose(t); }} />
         </div>
       ))}
     </div>

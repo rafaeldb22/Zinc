@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle, CalendarDays, SquareCheck, Sparkles, FolderKanban, Target, FileText, Inbox, Share2, Clock, Gauge, CloudSun, Music, SkipBack, SkipForward, Play, Pause, type LucideIcon } from "lucide-react";
+import { LayoutGrid, Eye, EyeOff, Maximize2, Minimize2, GripVertical, Check, Square, AlertTriangle, CalendarDays, SquareCheck, Sparkles, FolderKanban, Target, FileText, Inbox, Share2, Clock, Gauge, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadLayout, saveLayout, normalizeLayout, type WidgetSlot } from "../../core/services/dashboards";
 import { listTasks, updateTask } from "../../core/services/tasks";
@@ -9,8 +9,6 @@ import { listGoals, goalProgress, milestones } from "../../core/services/goals";
 import { listInbox } from "../../core/services/personal";
 import { pendingSuggestions } from "../../core/services/relations";
 import { PROVIDER_NAME, type ProviderId } from "../../ai/types";
-import { getSetting } from "../../core/services/settings";
-import { loadWeather, weatherText } from "../../core/weather";
 import { useData } from "../hooks";
 import { limitWindows, useAiLimits, usedNow, type Win } from "../aiLimits";
 import { openRef, reportError, useUi } from "../store";
@@ -19,7 +17,7 @@ import { draggable } from "../dnd";
 
 interface WidgetDef { id: string; title: string; size: 1 | 2; visible?: boolean; render: () => ReactNode }
 
-const WIDGET_ICON: Record<string, LucideIcon> = { agenda: CalendarDays, today: SquareCheck, overdue: AlertTriangle, summary: Sparkles, attention: FolderKanban, goals: Target, recent: FileText, inbox: Inbox, suggestions: Share2, pending: Clock, tokens: Gauge, weather: CloudSun, music: Music };
+const WIDGET_ICON: Record<string, LucideIcon> = { agenda: CalendarDays, today: SquareCheck, overdue: AlertTriangle, summary: Sparkles, attention: FolderKanban, goals: Target, recent: FileText, inbox: Inbox, suggestions: Share2, pending: Clock, tokens: Gauge };
 
 const WIDGETS: WidgetDef[] = [
   { id: "agenda", title: "Agenda de hoy", size: 1, render: () => <Agenda /> },
@@ -32,8 +30,6 @@ const WIDGETS: WidgetDef[] = [
   { id: "inbox", title: "Bandeja de entrada", size: 1, render: () => <InboxW /> },
   { id: "suggestions", title: "Conexiones sugeridas", size: 1, render: () => <SuggestionsW /> },
   { id: "pending", title: "Te toca a ti", size: 1, render: () => <PendingW /> },
-  { id: "weather", title: "Tiempo", size: 1, render: () => <WeatherW /> },
-  { id: "music", title: "Música", size: 1, render: () => <MusicW /> },
   { id: "tokens", title: "Uso de IA", size: 1, render: () => <><LimitsW /><TokensW /></> },
 ];
 
@@ -64,7 +60,7 @@ export default function Home() {
           {layout.filter((w) => edit || w.visible).map((w, n) => {
             const def = WIDGETS.find((d) => d.id === w.id)!, WIcon = WIDGET_ICON[w.id];
             return (
-              <section key={w.id} style={{ "--i": Math.min(n, 8) } as React.CSSProperties} data-drop={edit ? `w:${w.id}` : undefined}
+              <section key={w.id} style={{ "--i": Math.min(n, 8) } as React.CSSProperties} data-drop={edit ? `w:${w.id}` : undefined} data-edit={edit ? "" : undefined}
                 className={cx("z-card z-enter min-h-[140px] flex flex-col", w.size === 2 && "col-span-2", edit && !w.visible && "opacity-50")}>
                 <header className="flex items-center gap-2 h-11 px-3 border-b border-line" {...(edit ? draggable({ type: "widget", id: w.id }, def.title, (z) => z.startsWith("w:") && move(w.id, z.slice(2))) : {})}>
                   {edit && <GripVertical size={13} className="text-faint cursor-grab" aria-hidden />}
@@ -92,41 +88,6 @@ const Line = ({ children, onClick, right }: { children: ReactNode; onClick?: () 
   <div className="flex items-center gap-2 py-1 text-[13px]"><button type="button" onClick={onClick} className="flex-1 min-w-0 truncate text-left hover:text-accent">{children}</button>{right && <span className="z-num text-[11px] text-faint shrink-0">{right}</span>}</div>
 );
 const None = ({ children }: { children: ReactNode }) => <p className="text-xs text-faint">{children}</p>;
-
-function WeatherW() {
-  const go = useUi((s) => s.go);
-  const w = useData(async () => {
-    const city = await getSetting(app.db, "weather.city", "");
-    if (!city) return null;
-    try { return await loadWeather(app.platform.weatherGet, city); } catch (e) { return String(e); }
-  }, ["settings"]);
-  if (typeof w.data === "string") return <None>No se pudo obtener el tiempo: {w.data}</None>;
-  if (!w.data) return w.loading ? <None>Cargando…</None> : <None>Elige tu ciudad en <button type="button" className="text-accent hover:underline" onClick={() => go({ view: "settings" })}>Configuración → General</button>.</None>;
-  const { current: c, daily: d } = w.data, day = (t: string) => new Date(`${t}T12:00`).toLocaleDateString("es-ES", { weekday: "short" });
-  return (<>
-    <p className="text-[13px]"><span className="text-2xl font-light z-num">{Math.round(c.temperature_2m)}°</span> {weatherText(c.weather_code)} · {w.data.name}{w.data.region ? `, ${w.data.region}` : ""} · viento {Math.round(c.wind_speed_10m)} km/h</p>
-    {d.time.slice(1).map((t, k) => { const i = k + 1; return <Line key={t} right={`${Math.round(d.temperature_2m_min[i] ?? 0)}° / ${Math.round(d.temperature_2m_max[i] ?? 0)}° · ${d.precipitation_probability_max[i] ?? 0} %`}>{day(t)} · {weatherText(d.weather_code[i] ?? 0)}</Line>; })}
-  </>);
-}
-
-function MusicW() {
-  const go = useUi((s) => s.go);
-  const m = useData(() => app.platform.musicState(), [], []);
-  useEffect(() => { const t = setInterval(() => { if (!document.hidden) m.reload(); }, 3000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const send = (c: "playpause" | "next" | "previous") => void app.platform.musicCommand(c).catch(reportError);
-  const t = m.data?.track;
-  if (m.data?.problem) return <None>{m.data.problem}.</None>;
-  if (!m.data?.connected || !t) return <None>Spotify no está conectado. Instala la extensión en <button type="button" className="text-accent hover:underline" onClick={() => go({ view: "settings" })}>Configuración</button> y abre Spotify.</None>;
-  return (<>
-    <p className="text-[13px] truncate">{t.title || "Sin pista"}</p>
-    <p className="text-[11px] text-faint truncate mb-1">{t.artist}</p>
-    <div className="flex gap-1">
-      <IconButton icon={SkipBack} label="Anterior" onClick={() => send("previous")} />
-      <IconButton icon={t.playing ? Pause : Play} label={t.playing ? "Pausar" : "Reproducir"} onClick={() => send("playpause")} />
-      <IconButton icon={SkipForward} label="Siguiente" onClick={() => send("next")} />
-    </div>
-  </>);
-}
 
 function Agenda() {
   const d = useData(async () => {

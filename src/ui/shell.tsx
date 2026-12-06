@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  House, Inbox, Brain, Network, Library, NotebookPen, CalendarDays, SquareCheck, FolderKanban, Target, SquareTerminal, Workflow, Plug,
-  ChartColumn, Settings, ChevronLeft, Search, Bell, PanelLeft, type LucideIcon, FolderGit2,
+  House, Inbox, Brain, Network, Library, NotebookPen, CalendarDays, SquareCheck, FolderKanban, Target, SquareTerminal, Workflow, Plug, AudioLines,
+  ChartColumn, Settings, ChevronLeft, Search, Bell, PanelLeft, type LucideIcon, FolderGit2, Plus, SlidersHorizontal, Star,
 } from "lucide-react";
 import { app } from "../app";
 import { listNotifications, markNotificationsRead, addInbox } from "../core/services/personal";
 import { listTasks } from "../core/services/tasks";
 import { search } from "../core/services/search";
-import { createDoc } from "../core/services/documents";
 import { createTask } from "../core/services/tasks";
 import { useData, useDebounced, useHotkey } from "./hooks";
 import { openRef, reportError, useUi, type View } from "./store";
 import { Badge, Button, cx, Empty, IconButton, Input, Modal, relTime, Segmented, TextArea } from "./kit";
 import { setTheme } from "./theme";
+import { folderColor, topFolders } from "./folderColor";
+import { newNote } from "./newNote";
 
 export const NAV: { view: View; label: string; icon: LucideIcon; key?: string; group?: "more" }[] = [
   { view: "terminal", label: "Terminal IA", icon: SquareTerminal, key: "1" },
+  { view: "voice", label: "Voz", icon: AudioLines },
   { view: "home", label: "Inicio", icon: House, key: "2" },
   { view: "notes", label: "Notas", icon: NotebookPen, key: "3" },
   { view: "graph", label: "Grafo", icon: Network, key: "4" },
@@ -33,6 +35,41 @@ export const NAV: { view: View; label: string; icon: LucideIcon; key?: string; g
   { view: "stats", label: "Estadísticas", icon: ChartColumn, group: "more" },
   { view: "settings", label: "Configuración", icon: Settings, group: "more" },
 ];
+
+/** Pinned notes and folders. Only mounted with the sidebar open, and refreshed slowly: autosave writes would otherwise rerun both queries every few seconds. */
+function SidebarLists() {
+  const go = useUi((s) => s.go), route = useUi((s) => s.route);
+  const pinned = useData(() => app.db.query<{ id: string; title: string }>("SELECT id, title FROM documents WHERE favorite = 1 AND archived = 0 AND kind IN ('note','idea') ORDER BY updated_at DESC LIMIT 8"), ["documents"], [], 500);
+  const folders = useData(async () => topFolders(await app.db.query<{ folder: string; n: number }>("SELECT folder, count(*) AS n FROM documents WHERE folder <> '' AND archived = 0 AND kind IN ('note','idea') GROUP BY folder")), ["documents"], [], 500);
+  const row = "z-press flex items-center gap-2 w-full h-[26px] px-2.5 rounded-full text-[12.5px]";
+  return (
+    <>
+      <nav aria-label="Notas fijadas">
+        <h3 className="px-2.5 pt-3 pb-1 text-[10.5px] uppercase tracking-wider text-faint">Fijadas</h3>
+        {pinned.data?.length ? <ul>{pinned.data.map((d) => {
+          const on = route.view === "notes" && route.id === d.id;
+          return <li key={d.id}><button type="button" aria-current={on ? "page" : undefined} onClick={() => go({ view: "notes", id: d.id })} className={cx(row, on ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
+            <Star size={12} strokeWidth={1.75} aria-hidden /><span className="truncate">{d.title}</span></button></li>;
+        })}</ul> : <p className="px-2.5 text-[11.5px] text-faint">Marca una nota como favorita para tenerla aquí.</p>}
+      </nav>
+      {!!folders.data?.length && (
+        <nav aria-label="Carpetas de notas">
+          <h3 className="px-2.5 pt-3 pb-1 text-[10.5px] uppercase tracking-wider text-faint">Carpetas</h3>
+          <ul>{folders.data.map((f) => {
+            const on = route.view === "notes" && route.arg === `folder:${f.name}`;
+            return (
+              <li key={f.name}><button type="button" aria-label={`${f.name}, ${f.n} ${f.n === 1 ? "nota" : "notas"}`} aria-current={on ? "page" : undefined} onClick={() => go({ view: "notes", arg: `folder:${f.name}` })}
+                className={cx(row, on ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: folderColor(f.name) }} aria-hidden />
+                <span className="truncate">{f.name}</span><span className="z-num ml-auto text-[11px] text-faint" aria-hidden>{f.n}</span>
+              </button></li>
+            );
+          })}</ul>
+        </nav>
+      )}
+    </>
+  );
+}
 
 export function Sidebar() {
   const { route, go, sidebarCollapsed: c, toggleSidebar } = useUi();
@@ -56,9 +93,14 @@ export function Sidebar() {
             </div>
           );
         })}
+        {!c && <SidebarLists />}
       </div>
-      <div className="border-t border-line py-1.5 pl-2.5 flex justify-start">
-        <IconButton icon={c ? PanelLeft : ChevronLeft} label={c ? "Expandir barra lateral (Ctrl+B)" : "Plegar barra lateral (Ctrl+B)"} onClick={toggleSidebar} />
+      <div className="border-t border-line py-1.5 px-1.5 space-y-px">
+        {!c && <>
+          <button type="button" onClick={() => void newNote()} className="z-press flex items-center gap-2.5 w-full h-[28px] px-2.5 rounded-full text-[12.5px] text-muted hover:text-fg hover:bg-surface-2/60"><Plus size={15} strokeWidth={1.75} aria-hidden />Nueva nota</button>
+          <button type="button" onClick={() => go({ view: "settings" })} className="z-press flex items-center gap-2.5 w-full h-[28px] px-2.5 rounded-full text-[12.5px] text-muted hover:text-fg hover:bg-surface-2/60"><SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden />Personalizar</button>
+        </>}
+        <div className="pl-1 flex justify-start"><IconButton icon={c ? PanelLeft : ChevronLeft} label={c ? "Expandir barra lateral (Ctrl+B)" : "Plegar barra lateral (Ctrl+B)"} onClick={toggleSidebar} /></div>
       </div>
     </nav>
     </div>
@@ -154,7 +196,7 @@ export function CommandPalette() {
   }, [dq]);
   const commands: Cmd[] = useMemo(() => [
     ...NAV.map((n) => ({ id: `go-${n.view}`, label: `Ir a ${n.label}`, icon: n.icon, run: () => go({ view: n.view }) })),
-    { id: "new-note", label: "Nueva nota", icon: NotebookPen, run: async () => { const d = await createDoc(app.db, { title: "Nueva nota" }); go({ view: "notes", id: d.id }); } },
+    { id: "new-note", label: "Nueva nota", icon: NotebookPen, run: () => newNote() },
     { id: "new-task", label: "Nueva tarea", icon: SquareCheck, run: () => go({ view: "tasks", arg: "new" }) },
     { id: "capture", label: "Captura rápida", hint: "Ctrl+Shift+N", icon: Inbox, run: () => setQuickCapture(true) },
     { id: "claude", label: "Abrir Claude Code en la terminal", icon: SquareTerminal, run: () => go({ view: "terminal", arg: "claude" }) },
@@ -243,9 +285,10 @@ export function GlobalHotkeys() {
   useHotkey("ctrl+b", toggleSidebar);
   useHotkey("ctrl+.", toggleRight);
   useHotkey("ctrl+shift+n", () => setQuickCapture(true));
+  useHotkey("ctrl+shift+m", () => go({ view: "voice" }));
   useHotkey("alt+arrowleft", goBack);
   useHotkey("alt+arrowright", goForward);
-  useHotkey("ctrl+n", async () => { try { const d = await createDoc(app.db, { title: "Nueva nota" }); go({ view: "notes", id: d.id }); } catch (e) { reportError(e); } });
+  useHotkey("ctrl+n", () => void newNote());
   for (const n of NAV) if (n.key) useHotkey(`ctrl+${n.key}`, () => go({ view: n.view })); // NAV is static, so hook order is stable
   return null;
 }

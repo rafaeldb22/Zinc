@@ -1,5 +1,5 @@
 // Reusable UI primitives. Flat, dense, token-driven; no component hardcodes colours.
-import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -29,7 +29,7 @@ export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button({ 
   );
 });
 
-export function IconButton({ icon: Icon, label, active, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean }) {
+export function IconButton({ icon: Icon, label, active, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button type="button" aria-label={label} title={label} {...p}
       className={cx("z-press inline-flex h-7 w-7 items-center justify-center rounded-full text-muted hover:text-fg hover:bg-surface-2 disabled:opacity-40", active && "text-fg bg-surface-2", className)}>

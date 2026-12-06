@@ -6,7 +6,7 @@ import { reportError } from "./store";
  * Loads data and reloads it whenever one of `topics` changes on the bus. Debounced so a burst of
  * writes (imports, syncs) triggers one refresh.
  */
-export function useData<T>(load: () => Promise<T>, topics: Topic[], deps: unknown[] = []): { data: T | undefined; loading: boolean; reload: () => void } {
+export function useData<T>(load: () => Promise<T>, topics: Topic[], deps: unknown[] = [], delay = 120): { data: T | undefined; loading: boolean; reload: () => void } {
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
   const seq = useRef(0);
@@ -23,7 +23,7 @@ export function useData<T>(load: () => Promise<T>, topics: Topic[], deps: unknow
     const off = bus.on((topic) => {
       if (!topics.includes(topic)) return;
       clearTimeout(t);
-      t = setTimeout(reload, 120);
+      t = setTimeout(reload, delay);
     });
     return () => { off(); clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps

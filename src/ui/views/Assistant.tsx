@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Plus, Send, Trash2, Copy, NotebookPen, SquareCheck, Check, X, FileText, AlertTriangle, Pencil, Volume2, VolumeX, Mic, Square } from "lucide-react";
+import { Bot, Plus, Send, Trash2, Copy, NotebookPen, SquareCheck, Check, X, FileText, AlertTriangle, Pencil, Volume2, VolumeX, Mic, Square, AudioLines } from "lucide-react";
 import { app } from "../../app";
 import { ask, applyProposal, type Proposal } from "../../ai/assistant";
 import { listConversations, createConversation, deleteConversation, renameConversation, messagesOf, addMessage } from "../../ai/conversations";
@@ -11,13 +11,15 @@ import { createTask } from "../../core/services/tasks";
 import { listProjects } from "../../core/services/projects";
 import { useData } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
+import { isOllamaDown, OllamaStart } from "../OllamaStart";
 import { Badge, Button, confirmDialog, cx, Empty, IconButton, Markdown, Select, Split, TextArea, relTime } from "../kit";
 import { openOrCreateByTitle } from "./Notes";
 import { OrbStage } from "../Orb";
 import { OrbLinks } from "../OrbLinks";
 import { startRecording, toBase64, type Recording } from "../dictation";
 import { getSetting } from "../../core/services/settings";
-import { canSpeak, hasSpanishVoice, speak, stopSpeaking } from "../speech";
+import { canSpeak, hasSpanishVoice, speakWith, stopSpeaking, voicesFor } from "../speech";
+import { useVoicePrefs, VoicePanel, type VoicePhase } from "../VoicePanel";
 import { StepCards } from "../StepCards";
 import { Reveal } from "../Reveal";
 import { foldSteps, orbState, ringOf, type StepCard } from "../../ai/steps";
@@ -88,7 +90,14 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   useEffect(() => stopSpeaking, []); // leaving the chat (or picking another conversation, which remounts it) stops the voice
   const [model, setModel] = useState("");
   const [projectId, setProjectId] = useState("");
-  const orb = orbState({ busy });
+  const [prefs] = useVoicePrefs();
+  const prefsRef = useRef(prefs); prefsRef.current = prefs;
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const voiceOpenRef = useRef(false); voiceOpenRef.current = voiceOpen;
+  const [phase, setPhase] = useState<VoicePhase>("idle");
+  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
+  const level = useRef(0);
+  const orb = orbState({ busy, voice: phase === "listening" ? "listening" : voiceSpeaking || speakingId !== null ? "speaking" : undefined });
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // The ring tool of the last step lights up for a moment: tool calls are often faster than a blink.
@@ -111,9 +120,9 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   }, [convId]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
-  const send = async () => {
-    stopSpeaking(); setSpeakingId(null);
-    const q = input.trim();
+  const send = async (spoken?: string) => {
+    stopSpeaking(); setSpeakingId(null); setVoiceSpeaking(false);
+    const q = (spoken ?? input).trim();
     if (!q || busy) return;
     setInput(""); setBusy(true);
     setMsgs((m) => [...m, { role: "user", content: q }, { role: "assistant", content: "", streaming: true, reveal: true }]);
@@ -131,6 +140,9 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
       // Saved after ask(): ask() reads prior history (with restricted flags) from the database.
       await addMessage(app.db, id, { role: "user", content: q });
       await addMessage(app.db, id, { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources, provider: turn.provider, model: turn.model });
+      if (voiceOpenRef.current && prefsRef.current.auto) {
+        if (!voicesFor(prefsRef.current.lang).length) toast("No hay voz de este idioma en Windows: no se lee en voz alta", "error");
+        setVoiceSpeaking(true); void speakWith(turn.text, prefsRef.current).then(() => setVoiceSpeaking(false)); }
       setMsgs((all) => [...all.slice(0, -1), { role: "assistant", content: turn.text, restricted: turn.restricted, sources: turn.sources.map((s: Source) => ({ docId: s.docId, title: s.title })), provider: turn.provider, model: turn.model, steps: all.at(-1)?.steps, proposals: turn.proposals, notices: turn.notices, costUsd: turn.costUsd, reveal: true }]);
     } catch (e) {
       if (idRef.current) await addMessage(app.db, idRef.current, { role: "user", content: q }).catch(() => {});
@@ -147,7 +159,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
 
   return (
     <div ref={rootRef} className="relative flex flex-col h-full min-h-0">
-      <OrbStage state={orb} lit={lit} onTap={() => inputRef.current?.focus()} />
+      <OrbStage state={orb} lit={lit} level={level} onTap={() => inputRef.current?.focus()} />
       <div data-scroll className="flex-1 min-h-0 overflow-auto">
         {!msgs.length ? (
           <div className="h-full grid place-items-center">
@@ -165,6 +177,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
                   <div className="space-y-2">
                     <StepCards steps={m.steps ?? []} linked={i === msgs.length - 1} />
                     {m.content ? (m.reveal ? <Reveal text={m.content} live={!!m.streaming} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} /> : <Markdown text={m.content} onWikiLink={(t) => void openOrCreateByTitle(t).catch(reportError)} />) : m.streaming && <span className="text-muted text-xs animate-pulse">Pensando…</span>}
+                    {isOllamaDown(m.content) && <OllamaStart />}
                     {!!m.notices?.length && m.notices.map((n, j) => <p key={j} className="text-[11px] text-warn flex items-center gap-1"><AlertTriangle size={11} aria-hidden />{n}</p>)}
                     {!!m.proposals?.length && (
                       <div className="space-y-1.5">
@@ -194,7 +207,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
                           if (speakingId === i) { stopSpeaking(); setSpeakingId(null); return; }
                           if (!hasSpanishVoice()) toast("No hay voz en español instalada", "error");
                           setSpeakingId(i);
-                          void speak(m.content).then(() => setSpeakingId((x) => (x === i ? null : x)));
+                          void speakWith(m.content, prefs).then(() => setSpeakingId((x) => (x === i ? null : x)));
                         }} />}
                         <IconButton icon={NotebookPen} label="Guardar como nota" className="h-6 w-6" onClick={() => void createDoc(app.db, { title: `Respuesta: ${msgs[i - 1]?.content.slice(0, 60) ?? "asistente"}`, content: m.content, source: "assistant" }).then((d) => toast(`Nota creada: ${d.title}`, "success")).catch(reportError)} />
                         <IconButton icon={SquareCheck} label="Crear tarea" className="h-6 w-6" onClick={() => void createTask(app.db, { title: (msgs[i - 1]?.content ?? "Seguimiento").slice(0, 120), description: m.content }).then(() => toast("Tarea creada", "success")).catch(reportError)} />
@@ -208,6 +221,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
           </div>
         )}
       </div>
+      {voiceOpen && <VoicePanel mode="assistant" busy={busy} speaking={voiceSpeaking} levelRef={level} onPhase={setPhase} onStopSpeaking={() => { stopSpeaking(); setVoiceSpeaking(false); }} onText={(t) => { if (busy) { setInput((v) => (v ? `${v} ` : "") + t); toast("Aún estoy respondiendo: lo dicho está en el cuadro de texto", "error"); } else void send(t); }} />}
       <div className="border-t border-line p-3">
         <div className="max-w-3xl mx-auto">
           <TextArea ref={inputRef} rows={3} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Escribe tu pregunta… (Intro para enviar, Mayús+Intro para nueva línea)" aria-label="Mensaje"
@@ -222,7 +236,8 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
               {projects.data?.map((p) => <option key={p.id} value={p.id}>Proyecto: {p.name}</option>)}
             </Select>
             {models.data && !models.data.length && <span className="text-[11px] text-warn">No hay proveedores configurados. Ve a Configuración → IA.</span>}
-            <IconButton icon={listening === "rec" ? Square : Mic} label="Dictar" aria-pressed={listening === "rec"} disabled={listening === "busy"} className="ml-auto" onClick={() => void dictate()} />
+            <IconButton icon={listening === "rec" ? Square : Mic} label="Dictar" aria-pressed={listening === "rec"} disabled={listening === "busy" || voiceOpen} className="ml-auto" onClick={() => void dictate()} />
+            <IconButton icon={AudioLines} label="Modo voz (conversar hablando)" aria-pressed={voiceOpen} active={voiceOpen} disabled={!!listening} onClick={() => { setVoiceOpen((o) => !o); setPhase("idle"); stopSpeaking(); setVoiceSpeaking(false); }} />
             {listening && <span role="status" className="text-[11px] text-muted">{listening === "rec" ? "Escuchando…" : "Transcribiendo…"}</span>}
             <Button variant="primary" icon={Send} disabled={busy || !input.trim()} onClick={() => void send()}>{busy ? "Respondiendo…" : "Enviar"}</Button>
           </div>

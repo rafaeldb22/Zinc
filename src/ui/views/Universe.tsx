@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Crosshair, Network, Pause, Play } from "lucide-react";
 import type { GraphData } from "../../core/services/graph";
-import { buildGraph, hiddenLabels, inLabelView, MAX_LABEL_RADIUS, universeLayout, type GraphSettings, type LabelBox, type UniverseBy, type Vec3 } from "../graphModel";
-import { Empty, IconButton, Select } from "../kit";
-import { openRef } from "../store";
+import { buildGraph, easeToward, hiddenLabels, inLabelView, MAX_LABEL_RADIUS, universeLayout, type GraphSettings, type LabelBox, type Vec3 } from "../graphModel";
+import { Empty, IconButton } from "../kit";
+import { openRef, useUi } from "../store";
 import { token } from "../theme";
 
 type Data = { d: GraphData; tagsByRef: Map<string, string[]>; projectNames: Map<string, string> };
@@ -15,8 +15,9 @@ const FOV = Math.PI / 4, HALO = 3; // sprites are 3x the node radius so the glow
 const FONT = "12px Segoe UI Variable Text, Segoe UI, system-ui, sans-serif";
 
 const POINT_VS = `#version 300 es
-uniform mat4 u_m; uniform float u_px; in vec3 a_pos; in vec4 a_col; in float a_size; out vec4 v_col;
-void main() { gl_Position = u_m * vec4(a_pos, 1.0); gl_PointSize = clamp(a_size * u_px / gl_Position.w, 2.0, 128.0); v_col = a_col; }`;
+uniform mat4 u_m; uniform float u_px; uniform float u_t; uniform float u_tw; in vec3 a_pos; in vec4 a_col; in float a_size; out vec4 v_col;
+void main() { gl_Position = u_m * vec4(a_pos, 1.0); gl_PointSize = clamp(a_size * u_px / gl_Position.w, 2.0, 128.0);
+  v_col = a_col; v_col.a *= 1.0 - u_tw * (0.5 + 0.5 * sin(u_t * 1.6 + a_pos.x * 0.37 + a_pos.y * 0.51 + a_pos.z * 0.29)); }`;
 const POINT_FS = `#version 300 es
 precision mediump float; in vec4 v_col; out vec4 o;
 void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard;
@@ -75,14 +76,16 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
   const rotateRef = useRef(rotate);
   rotateRef.current = rotate;
   // Camera and focused group outlive a rebuild (data refresh, theme), so the user keeps their view.
-  const view = useRef<{ cam: { yaw: number; pitch: number; target: Vec3; dist: number }; focusKey: string | null } | null>(null);
-  const api = useRef<{ fly: (key: string | null) => void; recentre: () => void; setRotate: (on: boolean) => void } | null>(null);
+  const view = useRef<{ cam: { yaw: number; pitch: number; target: Vec3; dist: number }; focusKey: string | null; shape: string } | null>(null);
+  // Where every node was drawn when the last renderer was torn down: a new layout (shape, data) glides from there.
+  const lastPos = useRef<Map<string, Vec3> | null>(null);
+  const api = useRef<{ fly: (key: string | null, delay?: number) => void; recentre: () => void; setRotate: (on: boolean) => void } | null>(null);
   useEffect(() => { const f = (e: Event) => setTheme((e as CustomEvent<string>).detail); window.addEventListener("zinc-theme", f); return () => window.removeEventListener("zinc-theme", f); }, []);
 
   const g = useMemo(() => (data ? buildGraph({ data: data.d, settings, tagsByRef: data.tagsByRef, projectNames: data.projectNames, center }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, center, settings.search, settings.orphans, settings.depth, settings.nodeSize]);
-  const layout = useMemo(() => (g ? universeLayout(g, settings.universeBy, data?.projectNames) : null), [g, settings.universeBy, data]);
+  const layout = useMemo(() => (g ? universeLayout(g, settings.universeBy, data?.projectNames, settings.universeShape) : null), [g, settings.universeBy, settings.universeShape, data]);
 
   useEffect(() => {
     const ov = overlay.current;
@@ -105,6 +108,15 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
     const epos = new Float32Array(edges.length * 6), ecol = new Float32Array(edges.length * 8);
     edges.forEach(([s, t], i) => { epos.set(pos.subarray(s * 3, s * 3 + 3), i * 6); epos.set(pos.subarray(t * 3, t * 3 + 3), i * 6 + 3); });
 
+    // Morph: start from the previous positions of the nodes that were already there, end at the new layout.
+    const target = pos.slice(), origin = pos.slice();
+    let morph: number | null = null;
+    if (!reduced && lastPos.current) {
+      let moved = false;
+      keys.forEach((k, i) => { const p = lastPos.current!.get(k); if (p) { origin.set(p, i * 3); if (Math.hypot(p[0] - target[i * 3]!, p[1] - target[i * 3 + 1]!, p[2] - target[i * 3 + 2]!) > 0.5) moved = true; } });
+      if (moved) { pos.set(origin); edges.forEach(([s, t], i) => { epos.set(pos.subarray(s * 3, s * 3 + 3), i * 6); epos.set(pos.subarray(t * 3, t * 3 + 3), i * 6 + 3); }); morph = performance.now(); }
+    }
+
     let pp: WebGLProgram, lp: WebGLProgram;
     try { pp = program(gl, POINT_VS, POINT_FS); lp = program(gl, LINE_VS, LINE_FS); } catch (e) { console.error(e); cv.remove(); onFail(); return; }
     const buffers: WebGLBuffer[] = [];
@@ -115,38 +127,64 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
       return b;
     };
     const pvao = gl.createVertexArray()!; gl.bindVertexArray(pvao);
-    attr(pp, "a_pos", pos, 3); attr(pp, "a_size", size, 1); const colBuf = attr(pp, "a_col", col, 4, true);
+    const posBuf = attr(pp, "a_pos", pos, 3, true); attr(pp, "a_size", size, 1); const colBuf = attr(pp, "a_col", col, 4, true);
     const lvao = gl.createVertexArray()!; gl.bindVertexArray(lvao);
-    attr(lp, "a_pos", epos, 3); const ecolBuf = attr(lp, "a_col", ecol, 4, true);
+    const eposBuf = attr(lp, "a_pos", epos, 3, true); const ecolBuf = attr(lp, "a_col", ecol, 4, true);
+    const extent = Math.max(50, ...layout.groups.map((gr) => Math.hypot(...gr.center) + gr.radius));
+    // Decorative dust: faint points scattered around the clouds, so the space is not empty (not nodes, never picked).
+    const DUST = 700, dpos = new Float32Array(DUST * 3), dsize = new Float32Array(DUST).fill(2.2), dcol = new Float32Array(DUST * 4);
+    for (let i = 0; i < DUST; i++) { // deterministic: same sky every time
+      const u = Math.sin(i * 12.9898) * 43758.5453, v = Math.sin(i * 78.233) * 12345.678, w = Math.sin(i * 39.346) * 9876.543;
+      const a = (u - Math.floor(u)) * Math.PI * 2, z = (v - Math.floor(v)) * 2 - 1, r = extent * (0.9 + 1.4 * Math.cbrt(w - Math.floor(w))), rho = Math.sqrt(1 - z * z);
+      dpos.set([Math.cos(a) * rho * r, z * r, Math.sin(a) * rho * r], i * 3);
+      dcol.set([light ? 0.35 : 0.8, light ? 0.35 : 0.85, light ? 0.45 : 1, light ? 0.22 : 0.16], i * 4);
+    }
+    const dvao = gl.createVertexArray()!; gl.bindVertexArray(dvao);
+    attr(pp, "a_pos", dpos, 3); attr(pp, "a_size", dsize, 1); attr(pp, "a_col", dcol, 4);
     gl.bindVertexArray(null);
-    const pm = gl.getUniformLocation(pp, "u_m"), ppx = gl.getUniformLocation(pp, "u_px"), lm = gl.getUniformLocation(lp, "u_m");
+    const pm = gl.getUniformLocation(pp, "u_m"), ppx = gl.getUniformLocation(pp, "u_px"), put = gl.getUniformLocation(pp, "u_t"), ptw = gl.getUniformLocation(pp, "u_tw"), lm = gl.getUniformLocation(lp, "u_m");
     const bg = rgb(token("graph-bg") || (light ? "#ffffff" : "#050507"));
 
     // Camera: orbit around `target`. Everything that changes the picture calls request(); nothing renders otherwise.
-    const extent = Math.max(50, ...layout.groups.map((gr) => Math.hypot(...gr.center) + gr.radius));
     const home = { target: [0, 0, 0] as Vec3, dist: (extent / Math.tan(FOV / 2)) * 1.15 };
     const saved = view.current;
     let focusKey = saved?.focusKey && layout.groups.some((gr) => gr.key === saved.focusKey) ? saved.focusKey : null;
     const cam = saved ? { ...saved.cam, target: [...saved.cam.target] as Vec3 } : { yaw: 0.6, pitch: 0.35, target: [...home.target] as Vec3, dist: home.dist };
     if (saved?.focusKey && !focusKey) { cam.target = [...home.target]; cam.dist = home.dist; } // its group is gone
     setFocus(focusKey);
-    let hoverIdx = -1, rotating = rotateRef.current, dragging = false, visible = true, raf = 0, last = 0;
+    let clock = 0, hoverIdx = -1, rotating = rotateRef.current, dragging = false, visible = true, raf = 0, last = 0;
     let fly: { t0: number; from: { target: Vec3; dist: number }; to: { target: Vec3; dist: number } } | null = null;
     const screen = new Float32Array(n * 3); // css px x, y and radius of each node in the last frame (w <= 0: behind)
     let W = 1, H = 1, dpr = 1;
 
-    const paintColours = () => {
+    // Colours ease towards their target (focus, hover), so a group lights up and the rest dims smoothly.
+    const tcol = new Float32Array(col.length), tecol = new Float32Array(ecol.length);
+    let fading = false;
+    // Notes the assistant found (Voz view): white and full strength, the rest a little dimmer.
+    let litIdx = new Set<number>();
+    const syncLit = () => { const refs = new Set(useUi.getState().litRefs); litIdx = new Set(); if (refs.size) keys.forEach((k, i) => { if (refs.has(k)) litIdx.add(i); }); };
+    syncLit();
+    const paintColours = (instant = false) => {
       for (let i = 0; i < n; i++) {
-        const c = colorOf.get(groupOf[i]!)!, on = !focusKey || groupOf[i] === focusKey;
-        col.set([c[0], c[1], c[2], i === hoverIdx ? 1 : on ? (light ? 0.95 : 0.85) : 0.07], i * 4);
+        const c = litIdx.has(i) ? (light ? [0.1, 0.1, 0.1] : [1, 1, 1]) : colorOf.get(groupOf[i]!)!, on = !focusKey || groupOf[i] === focusKey;
+        tcol.set([c[0]!, c[1]!, c[2]!, i === hoverIdx || litIdx.has(i) ? 1 : on ? (litIdx.size ? 0.4 : light ? 0.95 : 0.85) : 0.07], i * 4);
       }
       edges.forEach(([s, t], i) => {
         const c = colorOf.get(groupOf[s]!)!, inside = groupOf[s] === groupOf[t];
         const a = s === hoverIdx || t === hoverIdx ? 0.7 : focusKey ? (inside && groupOf[s] === focusKey ? 0.32 : 0) : inside ? 0.13 : 0.06;
-        ecol.set([c[0], c[1], c[2], a, c[0], c[1], c[2], a], i * 8);
+        tecol.set([c[0], c[1], c[2], a, c[0], c[1], c[2], a], i * 8);
       });
+      if (instant || reduced) { col.set(tcol); ecol.set(tecol); upload(); } else { fading = true; request(); }
+    };
+    const upload = () => {
       gl.bindBuffer(gl.ARRAY_BUFFER, colBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, col);
       gl.bindBuffer(gl.ARRAY_BUFFER, ecolBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ecol);
+    };
+    const stepFade = (dt: number) => {
+      const k = 1 - Math.exp(-dt / 110);
+      const diff = Math.max(easeToward(col, tcol, k), easeToward(ecol, tecol, k));
+      if (diff < 0.004) { col.set(tcol); ecol.set(tecol); fading = false; }
+      upload();
     };
 
     const textW = new Map<string, number>();
@@ -191,7 +229,11 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
       gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, light ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE); // additive glow on dark
       gl.useProgram(lp); gl.uniformMatrix4fv(lm, false, m); gl.bindVertexArray(lvao); gl.drawArrays(gl.LINES, 0, edges.length * 2);
-      gl.useProgram(pp); gl.uniformMatrix4fv(pm, false, m); gl.uniform1f(ppx, px); gl.bindVertexArray(pvao); gl.drawArrays(gl.POINTS, 0, n);
+      gl.useProgram(pp); gl.uniformMatrix4fv(pm, false, m); gl.uniform1f(ppx, px);
+      gl.uniform1f(put, clock / 1000); gl.uniform1f(ptw, reduced ? 0 : 0.22); // slow shimmer; frozen with the rotation
+      gl.bindVertexArray(dvao); gl.drawArrays(gl.POINTS, 0, DUST);
+      gl.uniform1f(ptw, reduced ? 0 : 0.12);
+      gl.bindVertexArray(pvao); gl.drawArrays(gl.POINTS, 0, n);
       for (let i = 0; i < n; i++) {
         const [x, y, w] = project(m, pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!, W, H);
         screen[i * 3] = x; screen[i * 3 + 1] = y;
@@ -203,26 +245,35 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
       raf = 0;
       if (!visible) return;
       const dt = last ? Math.min(64, t - last) : 16; last = t;
-      if (rotating && !dragging) cam.yaw += 0.00012 * dt;
+      if (rotating && !dragging) { cam.yaw += 0.00012 * dt; clock += dt; }
+      if (fading) stepFade(dt);
+      if (morph !== null) {
+        const p = Math.min(1, (t - morph) / 900), e = p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2; // ease in-out cubic
+        for (let j = 0; j < pos.length; j++) pos[j] = origin[j]! + (target[j]! - origin[j]!) * e;
+        edges.forEach(([s, t2], i) => { epos.set(pos.subarray(s * 3, s * 3 + 3), i * 6); epos.set(pos.subarray(t2 * 3, t2 * 3 + 3), i * 6 + 3); });
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+        gl.bindBuffer(gl.ARRAY_BUFFER, eposBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, epos);
+        if (p >= 1) morph = null;
+      }
       if (fly) {
-        const p = Math.min(1, (t - fly.t0) / 700), e = 1 - (1 - p) ** 3, f = fly.from, to = fly.to;
+        const p = Math.min(1, Math.max(0, (t - fly.t0) / 700)), e = 1 - (1 - p) ** 3, f = fly.from, to = fly.to;
         cam.target = [0, 1, 2].map((j) => f.target[j]! + (to.target[j]! - f.target[j]!) * e) as Vec3; cam.dist = f.dist + (to.dist - f.dist) * e;
         if (p >= 1) fly = null;
       }
       draw();
-      if (rotating || fly) raf = requestAnimationFrame(loop); else last = 0;
+      if (rotating || fly || fading || morph !== null) raf = requestAnimationFrame(loop); else last = 0;
     };
     const request = () => { if (!raf && visible) raf = requestAnimationFrame(loop); };
 
-    const flyTo = (to: { target: Vec3; dist: number }) => {
-      if (reduced) { cam.target = [...to.target]; cam.dist = to.dist; fly = null; } else fly = { t0: performance.now(), from: { target: [...cam.target], dist: cam.dist }, to };
+    const flyTo = (to: { target: Vec3; dist: number }, delay = 0) => {
+      if (reduced) { cam.target = [...to.target]; cam.dist = to.dist; fly = null; } else fly = { t0: performance.now() + delay, from: { target: [...cam.target], dist: cam.dist }, to };
       request();
     };
     api.current = {
-      fly: (key) => {
+      fly: (key, delay = 0) => {
         focusKey = key; paintColours(); setFocus(key);
         const gr = layout.groups.find((x) => x.key === key);
-        flyTo(gr ? { target: gr.center, dist: Math.max(gr.radius, 40) / Math.tan(FOV / 2) * 1.3 } : home);
+        flyTo(gr ? { target: gr.center, dist: Math.max(gr.radius, 40) / Math.tan(FOV / 2) * 1.3 } : home, delay);
       },
       recentre: () => api.current?.fly(null),
       setRotate: (on) => { rotating = on; request(); },
@@ -283,17 +334,21 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
       request();
     });
     ro.observe(cv);
-    paintColours(); request();
+    paintColours(true);
+    const offLit = useUi.subscribe((s, p) => { if (s.litRefs !== p.litRefs) { syncLit(); paintColours(); } });
+    if (saved && saved.shape !== settings.universeShape) api.current?.fly(focusKey, morph !== null ? 450 : 0); // a new arrangement: frame it once the morph is half way, not on top of it
+    request();
 
     return () => {
-      cancelAnimationFrame(raf); io.disconnect(); ro.disconnect(); document.removeEventListener("visibilitychange", onVis);
+      offLit(); cancelAnimationFrame(raf); io.disconnect(); ro.disconnect(); document.removeEventListener("visibilitychange", onVis);
       cv.removeEventListener("pointerdown", onDown); cv.removeEventListener("pointermove", onMove); cv.removeEventListener("pointerup", onUp);
       cv.removeEventListener("pointercancel", onCancel); cv.removeEventListener("lostpointercapture", onCancel);
       cv.removeEventListener("dblclick", onDbl); cv.removeEventListener("wheel", onWheel); cv.removeEventListener("keydown", onKey); cv.removeEventListener("webglcontextlost", onLost);
       api.current = null;
-      view.current = { cam: { ...cam, target: [...cam.target] }, focusKey };
+      view.current = { cam: { ...cam, target: [...cam.target] }, focusKey, shape: settings.universeShape };
+      lastPos.current = new Map(keys.map((k, i) => [k, [pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!] as Vec3]));
       for (const b of buffers) gl.deleteBuffer(b);
-      gl.deleteVertexArray(pvao); gl.deleteVertexArray(lvao); gl.deleteProgram(pp); gl.deleteProgram(lp);
+      gl.deleteVertexArray(pvao); gl.deleteVertexArray(lvao); gl.deleteVertexArray(dvao); gl.deleteProgram(pp); gl.deleteProgram(lp);
       gl.getExtension("WEBGL_lose_context")?.loseContext(); // free the GPU context now, not at GC time
       cv.remove();
     };
@@ -312,9 +367,6 @@ export default function Universe({ settings, data, center, onChange, onFail }: P
         <IconButton icon={Network} label="Vista 2D" onClick={() => onChange({ universe: false })} />
         <IconButton icon={rotate ? Pause : Play} label={rotate ? "Detener el giro" : "Girar"} aria-pressed={rotate} onClick={() => setRotate((r) => !r)} />
         <IconButton icon={Crosshair} label="Ver todo el universo" onClick={() => api.current?.recentre()} />
-        <Select value={settings.universeBy} aria-label="Agrupar partículas por" className="h-7" style={{ width: "auto" }} onChange={(e) => onChange({ universeBy: e.target.value as UniverseBy })}>
-          <option value="folder">Por carpeta</option><option value="project">Por proyecto</option>
-        </Select>
         <span className="px-2 text-[11px] text-faint font-mono whitespace-nowrap">{g ? `${g.order} notas · ${g.size} enlaces` : "Cargando…"}</span>
       </div>
       {focused && (

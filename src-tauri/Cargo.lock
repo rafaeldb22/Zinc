@@ -5862,11 +5862,10 @@ dependencies = [
 
 [[package]]
 name = "zinc"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
- "getrandom 0.3.4",
  "hex",
  "keyring",
  "notify",
@@ -5885,6 +5884,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "url",
+ "webview2-com",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

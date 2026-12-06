@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Sigma, { DEFAULT_STYLES } from "sigma";
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import type Graph from "graphology";
-import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, Grid3x3, Boxes, GitFork, Box, type LucideIcon } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, Play, Pause, Pin, PinOff, ExternalLink, X, Plus, Crosshair, Network, SlidersHorizontal, Waypoints, Circle, Target, Orbit, Grid3x3, Boxes, GitFork, Box, ChevronRight, Search, Globe, Disc3, Tornado, type LucideIcon } from "lucide-react";
 import { app } from "../../app";
 import { loadGraph, savePositions, clearPositions, type GraphData } from "../../core/services/graph";
 import { getSetting, setSetting } from "../../core/services/settings";
-import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, inLabelView, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape, type LabelBox } from "../graphModel";
+import { buildGraph, comfortRatio, DEFAULT_GRAPH_SETTINGS, hiddenLabels, inLabelView, shapeLayout, TYPE_COLOR, TYPE_LABEL, type GraphSettings, type GraphShape, type LabelBox, type UniverseBy, type UniverseShape, UNIVERSE_SHAPES, UNIVERSE_PALETTE } from "../graphModel";
+import { shapeDots } from "../shapeThumb";
 
 const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
   { id: "organic", label: "Orgánico (fuerzas)", icon: Waypoints }, { id: "circle", label: "Círculo", icon: Circle },
@@ -17,7 +18,7 @@ const SHAPES: { id: GraphShape; label: string; icon: LucideIcon }[] = [
 const MIN_RATIO = 0.03, MAX_RATIO = 6;
 import { useData, useDebounced } from "../hooks";
 import { openRef, reportError, useUi } from "../store";
-import { Button, cx, Empty, IconButton, Input, Select, Toggle, VaultImage } from "../kit";
+import { Button, cx, Empty, IconButton, Input, Select, VaultImage } from "../kit";
 import { token } from "../theme";
 import { REF_KIND_LABEL } from "../refs";
 import Universe from "./Universe";
@@ -329,70 +330,125 @@ function Preview({ node, label, type, degree, x, y }: { node: string; label: str
   );
 }
 
-function Panels({ settings: s, onChange, center, onExitLocal }: { settings: GraphSettings; onChange: (p: Partial<GraphSettings>) => void; center: string | null; onExitLocal: () => void }) {
-  const [open, setOpen] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("zinc.graph.panels") ?? "") as Record<string, boolean>; } catch { return { filters: true }; } });
-  const [collapsed, setCollapsed] = useState(false);
-  const toggle = (k: string) => { const n = { ...open, [k]: !open[k] }; setOpen(n); try { localStorage.setItem("zinc.graph.panels", JSON.stringify(n)); } catch { /* ignore */ } };
-  if (collapsed) return <div className="absolute right-3 top-3"><IconButton icon={SlidersHorizontal} label="Mostrar ajustes del grafo" className="bg-surface border border-line" onClick={() => setCollapsed(false)} /></div>;
-  const Sec = ({ id, title, children }: { id: string; title: string; children: React.ReactNode }) => (
+const FILTER_KEYS = ["search", "tags", "tasks", "events", "missing", "orphans", "suggested"] as const;
+const SHAPE_ICON: Record<UniverseShape, LucideIcon> = { sphere: Globe, galaxy: Disc3, cube: Box, spiral: Tornado, rings: Target };
+
+/** Collapsible section: the body animates its height (CSS grid 0fr to 1fr) and is inert while closed. */
+function Sec({ id, title, badge, open, onToggle, children }: { id: string; title: string; badge?: number; open: boolean; onToggle: (id: string) => void; children: React.ReactNode }) {
+  return (
     <section className="border-b border-line last:border-0">
-      <button type="button" aria-expanded={!!open[id]} onClick={() => toggle(id)} className="flex w-full items-center h-8 px-3 text-[12px] font-semibold hover:bg-surface-2">
-        <span className={cx("mr-1.5 text-faint transition-transform", open[id] && "rotate-90")}>›</span>{title}
+      <button type="button" aria-expanded={open} aria-controls={`gp-${id}`} aria-label={badge ? `${title}, ${badge} activos` : undefined} onClick={() => onToggle(id)} className="z-press flex w-full items-center h-9 px-3 text-[12px] font-semibold hover:bg-surface-2">
+        <ChevronRight size={14} aria-hidden className={cx("mr-1.5 text-faint transition-transform duration-[var(--z-medium)]", open && "rotate-90")} />
+        <span className="flex-1 text-left">{title}</span>
+        {!!badge && <span className="rounded-full bg-accent px-1.5 text-[10px] leading-4 text-accent-fg">{badge}</span>}
       </button>
-      {open[id] && <div className="px-3 pb-3 space-y-2 text-xs">{children}</div>}
+      <div id={`gp-${id}`} className="z-acc" data-open={open} inert={!open}><div><div className="px-3 pb-3 pt-0.5 space-y-2 text-xs">{children}</div></div></div>
     </section>
   );
-  const Slider = ({ label, k, min, max, step }: { label: string; k: keyof GraphSettings; min: number; max: number; step: number }) => (
-    <label className="block"><div className="flex justify-between text-muted"><span>{label}</span><span className="text-faint">{String(s[k])}</span></div>
-      <input type="range" className="w-full accent-[var(--z-accent)]" min={min} max={max} step={step} value={s[k] as number} onChange={(e) => onChange({ [k]: Number(e.target.value) } as Partial<GraphSettings>)} />
+}
+
+function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-2 select-none py-0.5 text-muted hover:text-fg transition-colors">
+      <span>{label}</span>
+      <input type="checkbox" role="switch" className="z-switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
+}
+
+function Slider({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
   return (
-    <div className="absolute right-3 top-3 w-64 max-h-[calc(100%-24px)] overflow-auto rounded-z border border-line bg-surface/95 shadow-lg backdrop-blur">
-      <div className="flex items-center h-8 px-3 border-b border-line text-[11px] text-faint">
-        {center ? <span className="flex-1 truncate">Grafo local · profundidad {s.depth}</span> : <span className="flex-1">Grafo global</span>}
-        {center && <button type="button" className="text-accent hover:underline mr-2" onClick={onExitLocal}>Ver global</button>}
-        <IconButton icon={X} label="Ocultar ajustes" className="h-6 w-6" onClick={() => setCollapsed(true)} />
-      </div>
-      <Sec id="filters" title="Filtros">
-        <Input value={s.search} onChange={(e) => onChange({ search: e.target.value })} placeholder="Buscar nodos…" aria-label="Buscar nodos" />
-        <Toggle checked={s.tags} onChange={(v) => onChange({ tags: v })} label="Etiquetas" />
-        <Toggle checked={s.tasks} onChange={(v) => onChange({ tasks: v })} label="Tareas" />
-        <Toggle checked={s.events} onChange={(v) => onChange({ events: v })} label="Eventos" />
-        <Toggle checked={s.missing} onChange={(v) => onChange({ missing: v })} label="Notas sin crear" />
-        <Toggle checked={s.orphans} onChange={(v) => onChange({ orphans: v })} label="Huérfanos" />
-        <Toggle checked={s.suggested} onChange={(v) => onChange({ suggested: v })} label="Relaciones sugeridas" />
-        {center && <Slider label="Profundidad" k="depth" min={1} max={4} step={1} />}
-      </Sec>
-      <Sec id="groups" title="Grupos">
-        <Select value={s.colorBy} onChange={(e) => onChange({ colorBy: e.target.value as GraphSettings["colorBy"] })} aria-label="Colorear por">
-          <option value="type">Color por tipo</option><option value="community">Color por comunidad (Louvain)</option><option value="groups">Color por grupos</option>
-        </Select>
-        {s.colorBy === "type" && <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">{(["note", "file", "idea", "link", "concept", "project", "tag", "task"] as const).map((t) => <span key={t} className="flex items-center gap-1.5 text-muted"><span className="h-2 w-2 rounded-full" style={{ background: TYPE_COLOR[t] }} />{TYPE_LABEL[t]}</span>)}</div>}
-        {s.colorBy === "groups" && (<>
-          {s.groups.map((g, i) => (
-            <div key={i} className="flex items-center gap-1">
-              <input type="color" value={g.color} aria-label="Color del grupo" className="h-6 w-6 shrink-0 bg-transparent" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)) })} />
-              <Input value={g.query} placeholder="tag:x · path:carpeta · type:file" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, query: e.target.value } : x)) })} />
-              <IconButton icon={X} label="Quitar grupo" className="h-6 w-6 shrink-0" onClick={() => onChange({ groups: s.groups.filter((_, j) => j !== i) })} />
-            </div>
-          ))}
-          <Button size="sm" icon={Plus} onClick={() => onChange({ groups: [...s.groups, { query: "", color: ["#d4b65c", "#a68bd8", "#d886a8", "#7cc4a4"][s.groups.length % 4]! }] })}>Nuevo grupo</Button>
-        </>)}
-      </Sec>
-      <Sec id="display" title="Visualización">
-        <Toggle checked={s.labels} onChange={(v) => onChange({ labels: v })} label="Mostrar etiquetas de texto" />
-        <Slider label="Umbral de texto" k="textFade" min={0} max={20} step={1} />
-        <Slider label="Tamaño de nodos" k="nodeSize" min={0.3} max={3} step={0.1} />
-        <Slider label="Grosor de enlaces" k="linkThickness" min={0.2} max={4} step={0.1} />
-      </Sec>
-      <Sec id="forces" title="Fuerzas">
-        <Slider label="Gravedad" k="gravity" min={0} max={10} step={0.1} />
-        <Slider label="Repulsión" k="repulsion" min={1} max={100} step={1} />
-        <Slider label="Fuerza de enlaces" k="linkStrength" min={0} max={3} step={0.1} />
-        <Slider label="Amortiguación" k="slowDown" min={1} max={20} step={0.5} />
-        <Button size="sm" onClick={() => onChange({ gravity: DEFAULT_GRAPH_SETTINGS.gravity, repulsion: DEFAULT_GRAPH_SETTINGS.repulsion, linkStrength: DEFAULT_GRAPH_SETTINGS.linkStrength, slowDown: DEFAULT_GRAPH_SETTINGS.slowDown })}>Restablecer fuerzas</Button>
-      </Sec>
-    </div>
+    <label className="block"><div className="flex justify-between text-muted"><span>{label}</span><span className="z-num text-faint">{value}</span></div>
+      <input type="range" className="w-full accent-[var(--z-accent)]" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
   );
+}
+
+function Panels({ settings: s, onChange, center, onExitLocal }: { settings: GraphSettings; onChange: (p: Partial<GraphSettings>) => void; center: string | null; onExitLocal: () => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("zinc.graph.panels") ?? "") as Record<string, boolean>; } catch { return { filters: true }; } });
+  const [shown, setShown] = useState(true);
+  const showBtn = useRef<HTMLButtonElement>(null), closeBtn = useRef<HTMLButtonElement>(null), firstShown = useRef(true);
+  // Closing or opening the panel moves focus to the control that is now available, instead of dropping it on the page.
+  useEffect(() => { if (firstShown.current) { firstShown.current = false; return; } (shown ? closeBtn : showBtn).current?.focus(); }, [shown]);
+  const arrows = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const i = UNIVERSE_SHAPES.findIndex((x) => x.id === s.universeShape), next = UNIVERSE_SHAPES[(i + d + UNIVERSE_SHAPES.length) % UNIVERSE_SHAPES.length]!;
+    onChange({ universeShape: next.id });
+    e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[UNIVERSE_SHAPES.indexOf(next)]?.focus();
+  };
+  const toggle = (k: string) => { const n = { ...open, [k]: !open[k] }; setOpen(n); try { localStorage.setItem("zinc.graph.panels", JSON.stringify(n)); } catch { /* ignore */ } };
+  const active = FILTER_KEYS.filter((k) => s[k] !== DEFAULT_GRAPH_SETTINGS[k]).length;
+  const u = s.universe;
+  const sl = (label: string, k: keyof GraphSettings, min: number, max: number, step: number) => <Slider label={label} value={s[k] as number} min={min} max={max} step={step} onChange={(v) => onChange({ [k]: v } as Partial<GraphSettings>)} />;
+  const sw = (label: string, k: "tags" | "tasks" | "events" | "missing" | "orphans" | "suggested" | "labels") => <Switch label={label} checked={s[k]} onChange={(v) => onChange({ [k]: v })} />;
+  return (<>
+    <div className={cx("absolute right-3 top-3 transition-opacity duration-[var(--z-medium)]", shown && "pointer-events-none opacity-0")} inert={shown}>
+      <IconButton ref={showBtn} icon={SlidersHorizontal} label="Mostrar ajustes del grafo" className="bg-surface border border-line" onClick={() => setShown(true)} />
+    </div>
+    <div className="z-panel absolute right-3 top-3 w-64 max-h-[calc(100%-24px)] overflow-auto overscroll-contain rounded-z border border-line bg-surface/95 shadow-lg backdrop-blur" data-open={shown} inert={!shown}>
+      <div className="flex items-center h-9 px-3 border-b border-line text-[11px] text-faint">
+        {center ? <span className="flex-1 truncate">Grafo local · profundidad {s.depth}</span> : <span className="flex-1">{u ? "Universo" : "Grafo global"}</span>}
+        {center && <button type="button" className="text-accent hover:underline mr-2" onClick={onExitLocal}>Ver global</button>}
+        <IconButton ref={closeBtn} icon={X} label="Ocultar ajustes" className="h-6 w-6" onClick={() => setShown(false)} />
+      </div>
+      <Sec id="filters" title="Filtros" badge={active} open={!!open.filters} onToggle={toggle}>
+        <div className="relative">
+          <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+          <Input className="pl-8 pr-7" value={s.search} onChange={(e) => onChange({ search: e.target.value })} placeholder="Buscar nodos…" aria-label="Buscar nodos" />
+          {s.search && <IconButton icon={X} label="Borrar búsqueda" className="absolute right-1 top-1/2 h-5 w-5 -translate-y-1/2 z-fade" onClick={() => onChange({ search: "" })} />}
+        </div>
+        {sw("Etiquetas", "tags")}{sw("Tareas", "tasks")}{sw("Eventos", "events")}{sw("Notas sin crear", "missing")}{sw("Huérfanos", "orphans")}{sw("Relaciones sugeridas", "suggested")}
+        {center && sl("Profundidad", "depth", 1, 4, 1)}
+        {active > 0 && <Button size="sm" icon={RotateCcw} onClick={() => onChange(Object.fromEntries(FILTER_KEYS.map((k) => [k, DEFAULT_GRAPH_SETTINGS[k]])) as Partial<GraphSettings>)}>Quitar filtros</Button>}
+      </Sec>
+      {u && (
+        <Sec id="shape" title="Forma" open={open.shape !== false} onToggle={toggle}>
+          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Forma del universo" onKeyDown={arrows}>
+            {UNIVERSE_SHAPES.map((sh) => { const Icon = SHAPE_ICON[sh.id], on = s.universeShape === sh.id; return (
+              <button key={sh.id} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} onClick={() => onChange({ universeShape: sh.id })}
+                className={cx("z-shape flex flex-col items-center gap-1 rounded-z border px-1 py-2 text-[10px] leading-tight text-center", on ? "border-accent bg-surface-2 text-fg" : "border-line text-muted hover:text-fg hover:bg-surface-2")}>
+                <svg viewBox="0 0 56 36" className="h-9 w-full rounded-md bg-bg" aria-hidden>{shapeDots(sh.id).map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={0.9} fill={UNIVERSE_PALETTE[d.c]} opacity={on ? 1 : 0.75} />)}</svg>
+                <span className="flex items-center gap-1"><Icon size={11} strokeWidth={1.6} aria-hidden />{sh.label}</span>
+              </button>); })}
+          </div>
+          <p className="text-[11px] text-faint">{s.universeShape === "spiral" || s.universeShape === "rings" ? "Ordena todas las notas por fecha de creación." : "Cada grupo toma esta forma."}</p>
+          <Select value={s.universeBy} onChange={(e) => onChange({ universeBy: e.target.value as UniverseBy })} aria-label="Agrupar partículas por">
+            <option value="folder">Agrupar por carpeta</option><option value="project">Agrupar por proyecto</option>
+          </Select>
+        </Sec>
+      )}
+      {!u && (
+        <Sec id="groups" title="Grupos" open={!!open.groups} onToggle={toggle}>
+          <Select value={s.colorBy} onChange={(e) => onChange({ colorBy: e.target.value as GraphSettings["colorBy"] })} aria-label="Colorear por">
+            <option value="type">Color por tipo</option><option value="community">Color por comunidad (Louvain)</option><option value="groups">Color por grupos</option>
+          </Select>
+          {s.colorBy === "type" && <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">{(["note", "file", "idea", "link", "concept", "project", "tag", "task"] as const).map((t) => <span key={t} className="flex items-center gap-1.5 text-muted"><span className="h-2 w-2 rounded-full" style={{ background: TYPE_COLOR[t] }} />{TYPE_LABEL[t]}</span>)}</div>}
+          {s.colorBy === "groups" && (<>
+            {s.groups.map((g, i) => (
+              <div key={i} className="flex items-center gap-1 z-fade">
+                <input type="color" value={g.color} aria-label="Color del grupo" className="h-6 w-6 shrink-0 bg-transparent" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)) })} />
+                <Input value={g.query} placeholder="tag:x · path:carpeta · type:file" onChange={(e) => onChange({ groups: s.groups.map((x, j) => (j === i ? { ...x, query: e.target.value } : x)) })} />
+                <IconButton icon={X} label="Quitar grupo" className="h-6 w-6 shrink-0" onClick={() => onChange({ groups: s.groups.filter((_, j) => j !== i) })} />
+              </div>
+            ))}
+            <Button size="sm" icon={Plus} onClick={() => onChange({ groups: [...s.groups, { query: "", color: ["#d4b65c", "#a68bd8", "#d886a8", "#7cc4a4"][s.groups.length % 4]! }] })}>Nuevo grupo</Button>
+          </>)}
+        </Sec>
+      )}
+      <Sec id="display" title="Visualización" open={!!open.display} onToggle={toggle}>
+        {!u && sw("Mostrar etiquetas de texto", "labels")}
+        {!u && sl("Umbral de texto", "textFade", 0, 20, 1)}
+        {sl("Tamaño de nodos", "nodeSize", 0.3, 3, 0.1)}
+        {!u && sl("Grosor de enlaces", "linkThickness", 0.2, 4, 0.1)}
+      </Sec>
+      {!u && (
+        <Sec id="forces" title="Fuerzas" open={!!open.forces} onToggle={toggle}>
+          {sl("Gravedad", "gravity", 0, 10, 0.1)}{sl("Repulsión", "repulsion", 1, 100, 1)}{sl("Fuerza de enlaces", "linkStrength", 0, 3, 0.1)}{sl("Amortiguación", "slowDown", 1, 20, 0.5)}
+          <Button size="sm" onClick={() => onChange({ gravity: DEFAULT_GRAPH_SETTINGS.gravity, repulsion: DEFAULT_GRAPH_SETTINGS.repulsion, linkStrength: DEFAULT_GRAPH_SETTINGS.linkStrength, slowDown: DEFAULT_GRAPH_SETTINGS.slowDown })}>Restablecer fuerzas</Button>
+        </Sec>
+      )}
+    </div>
+  </>);
 }

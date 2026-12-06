@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS, shortLabel, hiddenLabels, comfortRatio, separateNodes, minGap, universeGroupOf, universeLayout, UNIVERSE_PALETTE, inLabelView, MAX_LABEL_RADIUS } from "../src/ui/graphModel";
+import { buildGraph, matchGroup, shapeLayout, DEFAULT_GRAPH_SETTINGS, shortLabel, hiddenLabels, comfortRatio, separateNodes, minGap, universeGroupOf, universeLayout, easeToward, UNIVERSE_SHAPES, UNIVERSE_PALETTE, inLabelView, MAX_LABEL_RADIUS } from "../src/ui/graphModel";
 import Graph from "graphology";
 import type { GraphData, GraphNode } from "../src/core/services/graph";
 
@@ -198,6 +198,33 @@ describe("universo 3D", () => {
     }
     for (const x of a.groups) for (const y of a.groups) if (x !== y) expect(Math.hypot(x.center[0] - y.center[0], x.center[1] - y.center[1], x.center[2] - y.center[2])).toBeGreaterThanOrEqual(x.radius + y.radius);
     expect([...universeLayout(g, "folder").pos.get("doc:5")!]).toEqual([...a.pos.get("doc:5")!]);
+  });
+
+  it("easeToward mueve cada valor hacia su meta y solo toca el búfer que se le pasa", () => {
+    const nodes = new Float32Array([0, 1]), edges = new Float32Array([0, 0, 0, 0]);
+    expect(easeToward(edges, new Float32Array([1, 1, 0, 0]), 0.5)).toBe(1);
+    expect([...edges]).toEqual([0.5, 0.5, 0, 0]);
+    expect([...nodes]).toEqual([0, 1]);
+    for (let i = 0; i < 40; i++) easeToward(edges, new Float32Array([1, 1, 0, 0]), 0.5);
+    expect(edges[0]).toBeCloseTo(1, 5);
+  });
+
+  it.each(UNIVERSE_SHAPES.map((s) => s.id))("forma %s: posiciones finitas, dentro de su nube y sin pisarse", (shape) => {
+    const g = buildGraph({ data: { nodes: Array.from({ length: 200 }, (_, i) => ({ ...node(`doc:${i}`, `N${i}`), folder: i % 3 ? "A" : "B", createdAt: `${2022 + (i % 4)}-0${1 + (i % 9)}-15` })), edges: [] }, settings: DEFAULT_GRAPH_SETTINGS });
+    const { pos, group, groups } = universeLayout(g, "folder", new Map(), shape);
+    expect(pos.size).toBe(200);
+    for (const [k, p] of pos) {
+      const gr = groups.find((x) => x.key === group.get(k))!;
+      expect(p.every(Number.isFinite)).toBe(true);
+      expect(Math.hypot(p[0] - gr.center[0], p[1] - gr.center[1], p[2] - gr.center[2])).toBeLessThanOrEqual(gr.radius + 1e-6);
+    }
+    const ps = [...pos.entries()];
+    let close = 0;
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+      const [ka, a] = ps[i]!, [kb, b] = ps[j]!;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.6 * ((g.getNodeAttribute(ka, "size") as number) + (g.getNodeAttribute(kb, "size") as number))) close++;
+    }
+    expect(close).toBe(0);
   });
 
   it("dentro de una nube las notas no se pisan y un solo grupo queda en el centro", () => {

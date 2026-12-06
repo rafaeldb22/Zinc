@@ -6,7 +6,7 @@ export const orbState = (i: { busy: boolean; voice?: "listening" | "speaking" })
 
 export type StepIcon = "search" | "file" | "list" | "calendar" | "target" | "graph" | "journal" | "create" | "memory" | "tool";
 export interface StepEvent { id: string; tool: string; args: Record<string, unknown>; state: "running" | "done" | "error"; result?: string; ms?: number }
-export interface StepCard { id: string; icon: StepIcon; title: string; detail: string; state: StepEvent["state"]; ms?: number; links: { ref?: string; title: string }[] }
+export interface StepCard { id: string; icon: StepIcon; title: string; detail: string; state: StepEvent["state"]; ms?: number; links: { ref?: string; title: string }[]; /** Notes found by a search, with an excerpt (for the notes card of the Voz view). */ hits: { ref?: string; title: string; excerpt: string }[] }
 
 const META: Record<string, { icon: StepIcon; run: string; done: string }> = {
   search_documents: { icon: "search", run: "Buscando en tus notas", done: "Búsqueda en tus notas" },
@@ -31,14 +31,14 @@ const plural = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
 export function describeStep(e: StepEvent): StepCard {
   const m = META[e.tool] ?? { icon: "tool" as const, run: e.tool, done: e.tool };
   const a = e.args, arg = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
-  const base = { id: e.id, icon: m.icon, state: e.state, ms: e.ms, links: [] as StepCard["links"] };
+  const base = { id: e.id, icon: m.icon, state: e.state, ms: e.ms, links: [] as StepCard["links"], hits: [] as StepCard["hits"] };
   if (e.state === "running") return { ...base, title: m.run, detail: arg("query") || arg("title") || arg("project") || "" };
   if (e.state === "error") return { ...base, title: m.done, detail: e.result ?? "Falló" };
   const r = e.result ?? "", rows = count(r);
   switch (e.tool) {
     case "search_documents": {
-      const hits = (rows ?? []) as { ref?: string; titulo?: string }[];
-      return { ...base, title: m.done, detail: `«${arg("query")}» · ${plural(hits.length, "resultado", "resultados")}`, links: hits.slice(0, 5).filter((h) => h.titulo).map((h) => ({ ref: h.ref, title: h.titulo! })) };
+      const hits = (rows ?? []) as { ref?: string; titulo?: string; fragmento?: string }[];
+      return { ...base, hits: hits.filter((h) => h.titulo).slice(0, 5).map((h) => ({ ref: h.ref, title: h.titulo!, excerpt: (h.fragmento ?? "").replace(/<[^>]*>|\[\[|\]\]/g, "").replace(/\s+/g, " ").trim() })), title: m.done, detail: `«${arg("query")}» · ${plural(hits.length, "resultado", "resultados")}`, links: hits.slice(0, 5).filter((h) => h.titulo).map((h) => ({ ref: h.ref, title: h.titulo! })) };
     }
     case "get_document": return { ...base, title: m.done, detail: arg("title"), links: /^No existe|restringido/.test(r) ? [] : [{ title: arg("title") }] };
     case "list_tasks": case "list_projects": case "list_goals": case "get_calendar":

@@ -4,11 +4,14 @@ import { Sidebar, RightPanelHost, CommandPalette, QuickCapture, GlobalHotkeys } 
 import { TitleBar } from "./titlebar";
 import Terminal from "./views/Terminal";
 import { UpdatePrompt } from "./updates";
-import { Toaster, Button } from "./kit";
+import { Toaster, Button, cx } from "./kit";
+import { listen } from "@tauri-apps/api/event";
 import { useUi, type View } from "./store";
 import { listenForDrops } from "./importer";
+import "./piper"; // registers the local voice engine for every view that speaks
 
 const views: Record<Exclude<View, "terminal">, React.LazyExoticComponent<React.ComponentType>> = {
+  voice: lazy(() => import("./views/Voice")),
   home: lazy(() => import("./views/Home")),
   inbox: lazy(() => import("./views/Inbox")),
   brain: lazy(() => import("./views/Brain")),
@@ -32,6 +35,8 @@ let booting: ReturnType<typeof boot> | null = null;
 export function App() {
   const [state, setState] = useState<"loading" | "ready" | "onboarding" | { error: string }>("loading");
   const view = useUi((s) => s.route.view);
+  // «Llamar» / «Ok Jarvis» keep going out of sight only if the user allowed it (background switch).
+  const voiceAlive = useUi((s) => s.route.view === "voice" || (s.listening !== "off" && s.keepListening));
   // One boot at a time: StrictMode runs effects twice in dev; a failed boot is cleared so «Reintentar» runs it again.
   const start = () => (booting ??= boot().catch((e: unknown) => { booting = null; throw e; })).then((r) => setState(r.firstRun ? "onboarding" : "ready"), (e) => setState({ error: e instanceof Error ? e.message : String(e) }));
   useEffect(() => { void start(); }, []);
@@ -39,7 +44,9 @@ export function App() {
     if (state !== "ready") return;
     let off: (() => void) | undefined;
     listenForDrops().then((f) => { off = f; }, () => {});
-    return () => off?.();
+    let offMic: (() => void) | undefined; // tray entry «Micrófono abierto: apagar»
+    void listen("zinc-mic-off", () => useUi.getState().requestListenOff()).then((f) => { offMic = f; }, () => {});
+    return () => { off?.(); offMic?.(); };
   }, [state]);
 
   if (state === "loading") return <div className="h-full flex flex-col"><TitleBar /><div className="flex-1 grid place-items-center text-muted z-fade">Abriendo Zinc…</div></div>;
@@ -54,7 +61,8 @@ export function App() {
     </div>
   );
   if (state === "onboarding") return <div className="h-full flex flex-col"><TitleBar /><Suspense fallback={null}><div className="flex-1 min-h-0 overflow-auto"><Onboarding onDone={() => setState("ready")} /></div><Toaster /></Suspense></div>;
-  const V = view === "terminal" ? null : views[view];
+  const V = view === "terminal" || view === "voice" ? null : views[view];
+  const Voice = views.voice;
   return (
     <div className="h-full flex flex-col">
       <TitleBar />
@@ -65,6 +73,7 @@ export function App() {
           <main className="flex-1 min-w-0 min-h-0 flex flex-col">
             {/* The terminal stays mounted so its sessions survive switching views. */}
             <Terminal active={view === "terminal"} />
+            {voiceAlive && <div className={cx("z-view flex-1 min-h-0 flex flex-col", view !== "voice" && "hidden")}><Suspense fallback={<div className="p-6 text-muted">Cargando…</div>}><Voice /></Suspense></div>}
             {V && <div key={view} className="z-view flex-1 min-h-0 flex flex-col"><Suspense fallback={<div className="p-6 text-muted">Cargando…</div>}><V /></Suspense></div>}
           </main>
           {view !== "terminal" && view !== "github" && <RightPanelHost />}
