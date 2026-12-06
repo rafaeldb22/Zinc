@@ -128,6 +128,8 @@ const INSTALL_PSMUX = "$d = Split-Path $mux; $z = Join-Path $env:TEMP 'psmux-3.4
   "Expand-Archive -LiteralPath $z -DestinationPath $d -Force } catch { Write-Host ('psmux: ' + $_) } finally { Remove-Item -LiteralPath $z -ErrorAction SilentlyContinue }";
 
 export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mixed">, which: Tool, m: string, prompt: string, vault: string): string {
+  // Only the first 8 characters of --session-id matter (native folder `session-<8>`, see buzon::equipo_de_sesion); the rest is
+  // fresh so a repeated launch of the same team (StrictMode in dev) never hits "Session ID already in use".
   const session = "zinc-" + start.teamId;
   if (!/^zinc-[a-f0-9-]{36}$/.test(session)) throw new Error("Sesión de equipo no válida");
   // psmux reuses a pre-started «warm» server whose panes keep an older environment: pass the variables with -e
@@ -135,7 +137,7 @@ export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mix
   const config = "(Join-Path $env:TEMP '" + session + ".json')";
   // Team tabs get their own Claude settings and Codex notify (pty.rs): each turn's end writes «libre» to the mailbox.
   const lead = which === "codex" ? launchCommand("codex", m, undefined, false, prompt).replace(" --no-daemon", " --no-daemon -c $env:ZINC_CODEX_NOTIFY")
-    : launchCommand("claude", m).replace(" --settings", " --teammate-mode in-process --strict-mcp-config" + (start.mixed ? " --mcp-config " + config : "") + " --settings") + " -- " + psQuote(prompt);
+    : launchCommand("claude", m).replace(" --settings", " --teammate-mode in-process --session-id " + start.teamId.slice(0, 8) + crypto.randomUUID().slice(8) + " --strict-mcp-config" + (start.mixed ? " --mcp-config " + config : "") + " --settings") + " -- " + psQuote(prompt);
   // Each worker pane knows its role (ZINC_ROL), for `zinc-equipo` and Codex notify. A detached split lands right
   // after pane 0, so splitting in reverse leaves the panes in the order of the roles.
   const splits = which === "codex" ? [...(start.workers ?? [])].reverse().map((rol) => "& $mux split-window -d -t " + session + " -e ZINC_ROL=" + rol.replace(/[^\p{L}]/gu, "") + "; if ($LASTEXITCODE) { throw 'No se pudo dividir el panel' }; & $mux select-layout -t " + session + " tiled; ").join("") : "";
@@ -264,6 +266,9 @@ function theme(name: string): Record<string, string> {
   };
 }
 
+/** Private OSC pty.rs writes when the shell exits (the visible «[sesión terminada]» text is not used for detection). */
+const SESSION_END = "\x1b]777;zinc;end\x07";
+
 /** Several terminals side by side as tabs, each its own shell (Claude in one, Codex in another…). */
 export default function Terminal({ active }: { active: boolean }) {
   const [tabs, setTabs] = useState<{ id: number; tool: Tool | null; start?: Start }[]>([{ id: 1, tool: null }]);
@@ -289,17 +294,17 @@ export default function Terminal({ active }: { active: boolean }) {
         return tabs[(index + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]!.id;
       });
     }}>
-      <div role="tablist" aria-label="Terminales" className="flex items-center gap-0.5 h-8 px-2 bg-bg border-b border-line shrink-0">
+      <div role="tablist" aria-label="Terminales" className="flex items-center gap-0.5 h-8 px-2 bg-bg border-b border-line shrink-0 overflow-x-auto">
         {tabs.map((t, i) => (
-          <div key={t.id} className={cx("group flex items-center h-6 rounded-z text-xs transition-colors", cur === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface")}>
-            <button type="button" role="tab" aria-selected={cur === t.id} onClick={() => setCur(t.id)} className="flex items-center gap-1.5 pl-2 pr-1 h-full">
-              {t.tool && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden />}{t.start?.label ?? `Terminal ${i + 1}`}{t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}
+          <div key={t.id} className={cx("group flex items-center h-6 shrink-0 max-w-[220px] rounded-z text-xs transition-colors", cur === t.id ? "bg-surface-2 text-fg" : "text-muted hover:text-fg hover:bg-surface")}>
+            <button type="button" role="tab" aria-selected={cur === t.id} ref={(el) => { if (el && cur === t.id) el.scrollIntoView?.({ inline: "nearest", block: "nearest" }); }} onClick={() => setCur(t.id)} title={`${t.start?.label ?? "Terminal"} ${i + 1}${t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}`} className="flex items-center gap-1.5 pl-2 pr-1 h-full min-w-0">
+              {t.tool && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" aria-hidden />}<span className="truncate">{i + 1}. {t.start?.label ?? "Terminal"}{t.tool ? ` · ${TOOL_LABEL[t.tool]}` : ""}</span>
             </button>
             {tabs.length > 1 && <button type="button" aria-label={`Cerrar terminal ${i + 1}`} title="Cerrar" onClick={() => close(t.id)} className="mr-1 grid h-4 w-4 place-items-center rounded opacity-50 hover:opacity-100 hover:bg-surface"><X size={11} aria-hidden /></button>}
           </div>
         ))}
         <IconButton icon={Plus} label="Nueva terminal" className="h-6 w-6" onClick={add} />
-        <div className="ml-auto"><TeamButton onLaunch={team} /></div>
+        <div className="ml-auto shrink-0 pl-2"><TeamButton onLaunch={team} /></div>
       </div>
       {tabs.map((t) => <TerminalPane key={t.id} active={active && cur === t.id} first={t.id === 1} start={t.start}
         onRunning={(tool) => setTabs((all) => all.map((x) => (x.id === t.id ? { ...x, tool } : x)))} />)}
@@ -315,6 +320,7 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
   const [tool, setTool] = useState<Tool>(() => pref("zinc.term.tool", "claude") as Tool);
   const [model, setModel] = useState(() => pref(`zinc.term.model.${pref("zinc.term.tool", "claude")}`, ""));
   const [running, setRunning] = useState<Tool | null>(null);
+  const [ended, setEnded] = useState(false); // the shell exited (pty.rs prints SESSION_END): offer «Reiniciar»
   const [scheme, setScheme] = useState(() => pref("zinc.term.theme", "zinc"));
   const schemeRef = useRef(scheme);
   const [cwd, setCwd] = useState<string | null>(null); // a repo folder from the GitHub view; null = the vault
@@ -332,10 +338,14 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
     t.reset();
     const ch = new Channel<string>();
     current.current = ch;
-    ch.onmessage = (d) => { if (current.current === ch) t.write(d); };
+    ch.onmessage = (d) => {
+      if (current.current !== ch) return;
+      t.write(d);
+      if (d.endsWith(SESSION_END)) { setEnded(true); setRunning(null); }
+    };
     pty.current = await invoke<number>("pty_spawn", { cols: t.cols, rows: t.rows, cwd: dir, onData: ch });
     cwdRef.current = dir; setCwd(dir);
-    setRunning(null);
+    setRunning(null); setEnded(false);
   };
 
   const launch = async (which: Tool = tool, m: string = model, resume = false, prompt?: string) => {
@@ -363,8 +373,9 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
     // Ctrl+C copies when there is a selection (otherwise it interrupts, as in any terminal); Ctrl+V pastes.
     t.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown" || !e.ctrlKey) return true;
-      if (e.key === "c" && t.hasSelection()) { void navigator.clipboard.writeText(t.getSelection()); t.clearSelection(); return false; }
-      if (e.key === "v") { void navigator.clipboard.readText().then((s) => pty.current !== null && invoke("pty_write", { id: pty.current, data: s })); return false; }
+      if (e.key === "c" && t.hasSelection()) { void navigator.clipboard.writeText(t.getSelection()).catch(reportError); t.clearSelection(); return false; }
+      // Ctrl+V: xterm skips the key and the browser's own paste event does the pasting (once, with bracketed paste).
+      if (e.key === "v") return false;
       return true;
     });
     const input = t.onData((d) => { if (pty.current !== null) void invoke("pty_write", { id: pty.current, data: d }).catch(() => {}); });
@@ -405,32 +416,40 @@ function TerminalPane({ active, first, start, onRunning }: { active: boolean; fi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
 
-  const pickScheme = (v: string) => { setScheme(v); schemeRef.current = v; setPref("zinc.term.theme", v); if (term.current) term.current.options.theme = theme(v); };
+  const pickScheme = (v: string) => { setScheme(v); schemeRef.current = v; setPref("zinc.term.theme", v); if (term.current) { term.current.options.theme = theme(v); term.current.focus(); } };
   const pickTool = (t: Tool) => { setTool(t); setPref("zinc.term.tool", t); setModel(pref(`zinc.term.model.${t}`, "")); };
 
   return (
     <div className={cx("flex-1 min-h-0 flex-col bg-[var(--z-term-bg)]", active ? "flex z-view" : "hidden")} style={TERM_THEMES[scheme] ? { background: TERM_THEMES[scheme].background } : undefined}>
-      <div className="flex items-center gap-2 h-11 px-3 border-b border-line bg-bg shrink-0">
+      <div className="flex items-center gap-2 h-11 px-3 border-b border-line bg-bg shrink-0 min-w-0 overflow-hidden">
         <Sparkles size={15} strokeWidth={1.75} className="text-accent" aria-hidden />
         <Segmented value={tool} onChange={pickTool} options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} />
         <ModelPicker tool={tool} value={model} onChange={(m) => { setModel(m); setPref(`zinc.term.model.${tool}`, m); }} />
         <IconButton icon={Play} label={`Iniciar ${TOOL_LABEL[tool]}`} onClick={() => void launch()} className="bg-accent text-accent-fg hover:bg-accent hover:text-accent-fg hover:brightness-110" />
         <IconButton icon={History} label="Continuar un chat anterior (también los de tus otros equipos, si los sincronizas)" onClick={() => void launch(tool, model, true)} />
-        {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" />{TOOL_LABEL[running]} en marcha</span>}
-        <div className="ml-auto flex items-center gap-1">
+        {running && <span className="z-fade text-[11px] text-ok flex items-center gap-1 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-ok animate-pulse" /><span className="hidden lg:inline">{TOOL_LABEL[running]} en marcha</span></span>}
+        <div className="ml-auto flex items-center gap-1 min-w-0">
           {cwd ? (
             <>
-              <span className="text-[11px] text-faint truncate max-w-[200px]" title={cwd}>Repositorio: {cwd.split(/[\\/]/).pop()}</span>
+              <span className="hidden lg:inline text-[11px] text-faint truncate max-w-[200px]" title={cwd}>Repositorio: {cwd.split(/[\\/]/).pop()}</span>
               <Button size="sm" onClick={() => void spawn().catch(reportError)}>Volver a la bóveda</Button>
             </>
-          ) : <span className="text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
+          ) : <span className="hidden lg:inline text-[11px] text-faint truncate max-w-[280px]" title={vaultDir.data}>Bóveda: {vaultDir.data}</span>}
           <ThemePicker value={scheme} onChange={pickScheme} />
           <IconButton icon={FolderOpen} label="Abrir la carpeta" onClick={() => { const d = cwd ?? vaultDir.data; if (d) void openPath(d).catch(reportError); }} />
-          <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).catch(reportError)} />
+          <IconButton icon={RotateCcw} label="Reiniciar la terminal" onClick={() => void spawn(cwdRef.current).then(() => term.current?.focus()).catch(reportError)} />
         </div>
       </div>
       <div className="flex-1 min-h-0 flex">
-        <div ref={host} className="flex-1 min-h-0 min-w-0" onMouseDown={() => term.current?.focus()} />
+        <div className="relative flex-1 min-h-0 min-w-0 flex">
+          <div ref={host} className="flex-1 min-h-0 min-w-0" onMouseDown={() => term.current?.focus()} />
+          {ended && (
+            <div role="alert" className="absolute inset-x-0 bottom-3 mx-auto w-fit flex items-center gap-3 rounded-z border border-line bg-bg px-3 py-2 text-xs shadow-lg">
+              La sesión terminó.
+              <Button size="sm" variant="primary" icon={RotateCcw} onClick={() => void spawn(cwdRef.current).then(() => term.current?.focus()).catch(reportError)}>Reiniciar</Button>
+            </div>
+          )}
+        </div>
         {start?.shared && <TeamMailbox team={start.teamId} panes={teamPanes(start)} />}
       </div>
       <div className="h-7 shrink-0 flex items-center gap-2 px-3 border-t border-line text-[11px] text-faint bg-bg">

@@ -16,7 +16,7 @@ export function fakePlatform(files: Record<string, string> = {}): Platform & { s
     vaultDelete: async (rel) => { vault.delete(rel); },
     assetImport: no, assetWrite: async (name) => name, assetRead: no,
     pickFiles: async () => [], pickFolder: async () => null, pickSave: async () => null, revokeFolder: async () => {},
-    setResident: async () => {}, setKeepAwake: async () => {}, openPowerOptions: async () => {}, backupList: async () => [], backupDelete: no,
+    setResident: async () => {}, setKeepAwake: async () => {}, openPowerOptions: async () => {}, weatherGet: async () => ({}), musicState: async () => ({ connected: false }), musicCommand: async () => {}, musicInstall: async () => "", voiceStatus: async () => ({ binary: false, models: [] }), voiceInstall: async () => {}, voiceTranscribe: async () => "", backupList: async () => [], backupDelete: no,
     async importFile(src) {
       const content = files[src];
       if (content === undefined) throw new Error(`no existe: ${src}`);

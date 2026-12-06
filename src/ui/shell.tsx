@@ -38,15 +38,16 @@ export function Sidebar() {
   const { route, go, sidebarCollapsed: c, toggleSidebar } = useUi();
   const inbox = useData(async () => (await app.db.query<{ n: number }>("SELECT count(*) AS n FROM inbox_items WHERE status = 'new'"))[0]?.n ?? 0, ["inbox"]);
   return (
-    <nav aria-label="Secciones" className={cx("flex flex-col shrink-0 bg-sidebar border border-line rounded-2xl m-2 mr-0 transition-[width] duration-[280ms] ease-[var(--z-ease)]", c ? "w-12" : "w-52")}>
+    <div className={cx("shrink-0 overflow-hidden bg-sidebar border border-line rounded-2xl m-2 mr-0", c ? "w-12" : "w-52")}>
+    <nav aria-label="Secciones" className={cx("flex flex-col h-full w-[206px]", !c && "z-nav-in")}>
       <div className="flex-1 overflow-y-auto overflow-x-hidden py-2 px-1.5 space-y-px">
         {NAV.map((n, i) => {
           const active = route.view === n.view;
           return (
             <div key={n.view}>
               {n.group && !NAV[i - 1]?.group && <div className="my-2 mx-2 border-t border-line" />}
-              <button type="button" onClick={() => go({ view: n.view })} title={c ? n.label : undefined} aria-current={active ? "page" : undefined}
-                className={cx("z-press flex items-center gap-2.5 w-full h-[30px] rounded-full text-[13px]", c ? "justify-center" : "px-2.5",
+              <button type="button" onClick={() => go({ view: n.view })} title={c ? n.label : undefined} aria-label={n.label} aria-current={active ? "page" : undefined}
+                className={cx("z-press flex items-center gap-2.5 w-full h-[30px] rounded-full text-[13px]", "px-2.5",
                   active ? "text-bg bg-fg" : "text-muted hover:text-fg hover:bg-surface-2/60")}>
                 <n.icon size={16} strokeWidth={1.75} aria-hidden />
                 {!c && <span className="truncate">{n.label}</span>}
@@ -56,10 +57,11 @@ export function Sidebar() {
           );
         })}
       </div>
-      <div className={cx("border-t border-line p-1.5 flex", c ? "justify-center" : "justify-end")}>
+      <div className="border-t border-line py-1.5 pl-2.5 flex justify-start">
         <IconButton icon={c ? PanelLeft : ChevronLeft} label={c ? "Expandir barra lateral (Ctrl+B)" : "Plegar barra lateral (Ctrl+B)"} onClick={toggleSidebar} />
       </div>
     </nav>
+    </div>
   );
 }
 

@@ -4,11 +4,15 @@ mod awake;
 mod db;
 mod files;
 mod github;
+mod music;
+mod proc;
 mod pty;
 mod secrets;
 mod sync;
 mod vault;
 mod team;
+mod voice;
+mod weather;
 pub mod buzon;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +80,7 @@ pub fn run() {
             app.manage(pty::Ptys::default());
             app.manage(awake::Awake::default());
             awake::start(app.handle());
+            music::start(app.handle(), &app.state::<files::Paths>().data_dir.clone());
             app.manage(github::Gh::default());
             app.manage(sync::Sync::default());
             app.manage(vault::VaultWatch(Mutex::new(vault::watch(app.handle(), vault_dir).ok())));
@@ -116,6 +121,13 @@ pub fn run() {
             quit_app,
             awake::set_keep_awake,
             awake::open_power_options,
+            weather::weather_get,
+            music::music_state,
+            music::music_command,
+            music::music_install,
+            voice::voice_status,
+            voice::voice_install,
+            voice::voice_transcribe,
             vault::vault_dir,
             vault::vault_list,
             vault::vault_read,

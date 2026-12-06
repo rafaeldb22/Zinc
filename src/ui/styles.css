@@ -149,9 +149,9 @@ input, textarea, select { font: inherit; color: inherit; }
    Transform/filter only, so it stays on the compositor; paused when the window is blurred. */
 @keyframes z-logo-float { 0%, 100% { transform: translateY(0) rotate(0deg); } 25% { transform: translateY(-1.5px) rotate(-6deg); } 50% { transform: translateY(0) rotate(0deg); } 75% { transform: translateY(1px) rotate(6deg); } }
 @keyframes z-letter-wave {
-  0%, 100% { transform: translateY(0) rotate(0deg); color: var(--z-fg); }
-  25% { transform: translateY(-2px) rotate(-3deg); color: color-mix(in srgb, var(--z-accent) 60%, var(--z-fg)); }
-  50% { transform: translateY(0) rotate(0deg); color: var(--z-fg); }
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(-2px) rotate(-3deg); }
+  50% { transform: translateY(0) rotate(0deg); }
   75% { transform: translateY(1.5px) rotate(3deg); }
 }
 .z-logo { animation: z-logo-float 4s ease-in-out infinite; transform-origin: 50% 55%; }
@@ -187,4 +187,10 @@ input, textarea, select { font: inherit; color: inherit; }
 /* Cards enter one after another when a view opens; reduced motion shows them at once. */
 @media (prefers-reduced-motion: no-preference) {
   .z-enter { animation: z-slide-up .3s var(--z-ease) calc(var(--i, 0) * 50ms) both; }
+}
+
+/* Sidebar expanding: the nav slides in from the left (transform/opacity only; the container width is instant). */
+@keyframes z-nav-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .z-nav-in { animation: z-nav-in 200ms var(--z-ease) both; }
 }

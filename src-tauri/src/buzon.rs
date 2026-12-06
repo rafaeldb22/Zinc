@@ -19,6 +19,9 @@ pub struct Mensaje {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ficha: Option<String>,
     pub texto: String,
+    /// Id of the native Claude Code inbox message this copies (dedup); absent for `zinc-equipo` messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origen: Option<String>,
 }
 
 pub fn ruta(vault: &Path, equipo: &str) -> Result<PathBuf, String> {
@@ -80,7 +83,7 @@ pub fn enviar(vault: &Path, equipo: &str, de: &str, para: &str, tipo: &str, fich
     let tipo = TIPOS.into_iter().find(|x| *x == tipo).ok_or_else(|| format!("tipo no válido: {tipo:?} (usa {})", TIPOS.join(", ")))?;
     let ficha = ficha_rel.map(|f| ficha(vault, f)).transpose()?;
     let texto = texto(t)?;
-    anadir(&ruta(vault, equipo)?, |id| Mensaje { id, ts: ahora(), de: de.into(), para: para.into(), tipo: tipo.into(), ficha, texto })
+    anadir(&ruta(vault, equipo)?, |id| Mensaje { id, ts: ahora(), de: de.into(), para: para.into(), tipo: tipo.into(), ficha, texto, origen: None }).map(|(m, _)| m)
 }
 
 /// «libre» / «ocupado», addressed to Zinc: the dispatcher of phase 3 reads it.
@@ -89,21 +92,65 @@ pub fn estado(vault: &Path, equipo: &str, de: &str, valor: &str) -> Result<Mensa
     if valor != "libre" && valor != "ocupado" {
         return Err("el estado es «libre» u «ocupado»".into());
     }
-    anadir(&ruta(vault, equipo)?, |id| Mensaje { id, ts: ahora(), de: de.into(), para: "Zinc".into(), tipo: "estado".into(), ficha: None, texto: valor.into() })
+    anadir(&ruta(vault, equipo)?, |id| Mensaje { id, ts: ahora(), de: de.into(), para: "Zinc".into(), tipo: "estado".into(), ficha: None, texto: valor.into(), origen: None }).map(|(m, _)| m)
 }
 
 /// Appends under an exclusive lock so two AIs writing at once never share an id or interleave lines.
-fn anadir(path: &Path, build: impl FnOnce(String) -> Mensaje) -> Result<Mensaje, String> {
+fn anadir(path: &Path, build: impl FnOnce(String) -> Mensaje) -> Result<(Mensaje, bool), String> {
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut file = OpenOptions::new().read(true).append(true).create(true).open(path).map_err(|e| e.to_string())?;
     file.lock().map_err(|e| e.to_string())?;
     let mut old = String::new();
     file.read_to_string(&mut old).map_err(|e| e.to_string())?;
     let m = build(format!("m{}", old.lines().filter(|l| !l.trim().is_empty()).count() + 1));
+    if let Some(o) = &m.origen {
+        if old.lines().filter_map(|l| serde_json::from_str::<Mensaje>(l).ok()).any(|x| x.origen.as_ref() == Some(o)) { return Ok((m, false)); }
+    }
     let sep = if old.is_empty() || old.ends_with('\n') { "" } else { "\n" };
     let line = serde_json::to_string(&m).map_err(|e| e.to_string())?;
     file.write_all(format!("{sep}{line}\n").as_bytes()).map_err(|e| e.to_string())?;
-    Ok(m)
+    Ok((m, true))
+}
+
+/// Copies the plain messages of a native Claude Code inbox (`~/.claude/teams/<session>/inboxes/<recipient>.json`, a JSON
+/// array the agent empties once read) into the team mailbox as tipo «chat», once each (by their `msg_id`/timestamp).
+/// Protocol messages (idle, shutdown…), unknown names and unreadable JSON are skipped. Returns how many were copied.
+pub fn importar_inbox(vault: &Path, equipo: &str, destinatario: &str, json: &str) -> usize {
+    let (Ok(para), Ok(items)) = (rol_de_nombre(&destinatario.replace("team-lead", "Coordinador")), serde_json::from_str::<Vec<serde_json::Value>>(json)) else { return 0 };
+    let Ok(path) = ruta(vault, equipo) else { return 0 };
+    let mut n = 0;
+    for it in items {
+        let f = |k: &str| it.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (from, text) = (f("from").replace("team-lead", "Coordinador"), f("text"));
+        let origen = if f("msg_id").is_empty() { f("timestamp") + &from } else { f("msg_id") };
+        let Ok(de) = rol_de_nombre(&from) else { continue };
+        if (!f("type").is_empty() && f("type") != "message") || text.trim_start().starts_with('{') || origen.is_empty() { continue; }
+        let texto: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_TEXTO).collect::<String>().trim().to_string();
+        if texto.is_empty() { continue; }
+        if anadir(&path, |id| Mensaje { id, ts: ahora(), de: de.into(), para: para.into(), tipo: "chat".into(), ficha: None, texto, origen: Some(origen) }).is_ok_and(|(_, nuevo)| nuevo) { n += 1; }
+    }
+    n
+}
+
+/// The Zinc team of a native session folder: Zinc starts the coordinator with `--session-id <team id>`, so the folder
+/// is `session-<first 8 characters of the id>`. Only teams whose mailbox folder already exists.
+pub fn equipo_de_sesion(vault: &Path, sesion: &str) -> Option<String> {
+    let pre = sesion.strip_prefix("session-")?;
+    if pre.len() != 8 { return None; }
+    fs::read_dir(vault.join(".zinc").join("equipo")).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .find(|n| n.starts_with(pre) && n[pre.len()..].starts_with('-'))
+}
+
+/// `(session folder, recipient)` when `p` is `<teams>/<session>/inboxes/<recipient>.json`.
+pub fn inbox_de(teams: &Path, p: &Path) -> Option<(String, String)> {
+    let parts: Vec<_> = p.strip_prefix(teams).ok()?.components().collect();
+    match parts.as_slice() {
+        [Component::Normal(s), Component::Normal(i), Component::Normal(f)] if *i == "inboxes" => {
+            let f = f.to_str()?.strip_suffix(".json")?;
+            Some((s.to_str()?.into(), f.into()))
+        }
+        _ => None,
+    }
 }
 
 /// Every well-formed message; a missing mailbox is an empty one. Broken lines are skipped.
@@ -217,6 +264,26 @@ mod tests {
         writers.into_iter().chain(readers).for_each(|t| t.join().unwrap());
         let ids: std::collections::HashSet<_> = leer(&v, "e1").unwrap().into_iter().map(|m| m.id).collect();
         assert_eq!(ids.len(), 100);
+        let _ = fs::remove_dir_all(&v);
+    }
+
+    #[test]
+    fn imports_native_inbox_once() {
+        let v = boveda("inbox");
+        let json = r#"[{"from":"Programador","text":"Listo\nel arreglo","timestamp":"2026-12-06T14:03:22.488Z","msg_id":"abc","type":"message","read":false},
+            {"from":"Programador","text":"{\"type\":\"idle_notification\"}","timestamp":"t2","msg_id":"idle"},
+            {"from":"extraño","text":"x","msg_id":"z"}]"#;
+        assert_eq!(importar_inbox(&v, "e1", "team-lead", json), 1);
+        assert_eq!(importar_inbox(&v, "e1", "team-lead", json), 0); // read again before the agent empties it
+        assert_eq!(importar_inbox(&v, "e1", "team-lead", "[]"), 0);
+        let m = leer(&v, "e1").unwrap();
+        assert_eq!((m.len(), m[0].de.as_str(), m[0].para.as_str(), m[0].tipo.as_str(), m[0].texto.as_str()), (1, "Programador", "Coordinador", "chat", "Listo el arreglo"));
+        fs::create_dir_all(v.join(".zinc/equipo/0767ed64-6d7d")).unwrap();
+        assert_eq!(equipo_de_sesion(&v, "session-0767ed64").as_deref(), Some("0767ed64-6d7d"));
+        assert_eq!(equipo_de_sesion(&v, "session-ffffffff"), None);
+        let t = Path::new("C:/t");
+        assert_eq!(inbox_de(t, Path::new("C:/t/session-1/inboxes/Revisor.json")), Some(("session-1".into(), "Revisor".into())));
+        assert_eq!(inbox_de(t, Path::new("C:/t/session-1/config.json")), None);
         let _ = fs::remove_dir_all(&v);
     }
 

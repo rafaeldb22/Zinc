@@ -172,6 +172,8 @@ pub fn vault_asset_read(paths: State<Paths>, name: String) -> Result<String, Str
 pub fn watch(app: &AppHandle, root: PathBuf) -> Result<notify::RecommendedWatcher, String> {
     let app = app.clone();
     let r = root.clone();
+    let teams = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".claude").join("teams")).filter(|t| t.is_dir());
+    let teams_dir = teams.clone();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
         let rels: Vec<String> = ev.paths.iter().filter_map(|p| rel_of(&r, p)).collect();
@@ -181,9 +183,19 @@ pub fn watch(app: &AppHandle, root: PathBuf) -> Result<notify::RecommendedWatche
         for team in ev.paths.iter().filter_map(|p| crate::buzon::equipo_de(&r, p)) {
             let _ = app.emit("buzon-changed", team);
         }
+        // Native Claude Code inboxes: read as soon as they change, before the agent empties them.
+        let Some(teams) = teams.as_deref() else { return };
+        for p in &ev.paths {
+            let Some((sesion, rol)) = crate::buzon::inbox_de(teams, p) else { continue };
+            let Some(team) = crate::buzon::equipo_de_sesion(&r, &sesion) else { continue };
+            if fs::read_to_string(p).is_ok_and(|json| crate::buzon::importar_inbox(&r, &team, &rol, &json) > 0) {
+                let _ = app.emit("buzon-changed", team);
+            }
+        }
     })
     .map_err(|e| e.to_string())?;
     w.watch(&root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    if let Some(t) = teams_dir { let _ = w.watch(&t, RecursiveMode::Recursive); } // shortcut: only if it exists at startup
     Ok(w)
 }
 

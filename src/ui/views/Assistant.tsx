@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Plus, Send, Trash2, Copy, NotebookPen, SquareCheck, Check, X, FileText, AlertTriangle, Pencil } from "lucide-react";
+import { Bot, Plus, Send, Trash2, Copy, NotebookPen, SquareCheck, Check, X, FileText, AlertTriangle, Pencil, Volume2, VolumeX, Mic, Square } from "lucide-react";
 import { app } from "../../app";
 import { ask, applyProposal, type Proposal } from "../../ai/assistant";
 import { listConversations, createConversation, deleteConversation, renameConversation, messagesOf, addMessage } from "../../ai/conversations";
@@ -15,6 +15,9 @@ import { Badge, Button, confirmDialog, cx, Empty, IconButton, Markdown, Select, 
 import { openOrCreateByTitle } from "./Notes";
 import { OrbStage } from "../Orb";
 import { OrbLinks } from "../OrbLinks";
+import { startRecording, toBase64, type Recording } from "../dictation";
+import { getSetting } from "../../core/services/settings";
+import { canSpeak, hasSpanishVoice, speak, stopSpeaking } from "../speech";
 import { StepCards } from "../StepCards";
 import { Reveal } from "../Reveal";
 import { foldSteps, orbState, ringOf, type StepCard } from "../../ai/steps";
@@ -62,6 +65,27 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   const [msgs, setMsgs] = useState<UiMessage[]>([]);
   const [input, setInput] = useState(initial ?? "");
   const [busy, setBusy] = useState(false);
+  const rec = useRef<Recording | null>(null);
+  const [listening, setListening] = useState<"rec" | "busy" | null>(null);
+  const finishDictation = async () => {
+    const r = rec.current; if (!r) return;
+    rec.current = null; setListening("busy");
+    try {
+      const text = await app.platform.voiceTranscribe(toBase64(await r.stop()), await getSetting(app.db, "voice.model", "base"));
+      if (text) setInput((v) => (v ? `${v} ` : "") + text);
+    } catch (e) { reportError(e); }
+    setListening(null);
+  };
+  const dictate = async () => {
+    if (listening === "rec") return finishDictation();
+    try {
+      if (!(await app.platform.voiceStatus()).binary) { toast("Descarga el dictado en Configuración → Voz", "error"); return; }
+      rec.current = await startRecording(() => void finishDictation()); setListening("rec"); // the 5-minute limit transcribes what was said
+    } catch (e) { rec.current = null; setListening(null); reportError(e); }
+  };
+  useEffect(() => () => { void rec.current?.stop(); }, []);
+  const [speakingId, setSpeakingId] = useState<number | null>(null); // index of the message being read
+  useEffect(() => stopSpeaking, []); // leaving the chat (or picking another conversation, which remounts it) stops the voice
   const [model, setModel] = useState("");
   const [projectId, setProjectId] = useState("");
   const orb = orbState({ busy });
@@ -88,6 +112,7 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
   const send = async () => {
+    stopSpeaking(); setSpeakingId(null);
     const q = input.trim();
     if (!q || busy) return;
     setInput(""); setBusy(true);
@@ -165,6 +190,12 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
                       <div className="flex items-center gap-1 text-[11px] text-faint">
                         {m.provider && <span>{PROVIDER_NAME[m.provider as ProviderId] ?? m.provider} · {m.model}{m.costUsd ? ` · ${m.costUsd.toFixed(4)} USD` : m.costUsd === 0 ? " · gratis" : ""}</span>}
                         <IconButton icon={Copy} label="Copiar" className="h-6 w-6" onClick={() => void navigator.clipboard.writeText(m.content).then(() => toast("Copiado"))} />
+                        {canSpeak() && <IconButton icon={speakingId === i ? VolumeX : Volume2} aria-pressed={speakingId === i} label="Leer en voz alta" className="h-6 w-6" onClick={() => {
+                          if (speakingId === i) { stopSpeaking(); setSpeakingId(null); return; }
+                          if (!hasSpanishVoice()) toast("No hay voz en español instalada", "error");
+                          setSpeakingId(i);
+                          void speak(m.content).then(() => setSpeakingId((x) => (x === i ? null : x)));
+                        }} />}
                         <IconButton icon={NotebookPen} label="Guardar como nota" className="h-6 w-6" onClick={() => void createDoc(app.db, { title: `Respuesta: ${msgs[i - 1]?.content.slice(0, 60) ?? "asistente"}`, content: m.content, source: "assistant" }).then((d) => toast(`Nota creada: ${d.title}`, "success")).catch(reportError)} />
                         <IconButton icon={SquareCheck} label="Crear tarea" className="h-6 w-6" onClick={() => void createTask(app.db, { title: (msgs[i - 1]?.content ?? "Seguimiento").slice(0, 120), description: m.content }).then(() => toast("Tarea creada", "success")).catch(reportError)} />
                       </div>
@@ -191,7 +222,9 @@ function Chat({ convId, onCreated, initial }: { convId: string | null; onCreated
               {projects.data?.map((p) => <option key={p.id} value={p.id}>Proyecto: {p.name}</option>)}
             </Select>
             {models.data && !models.data.length && <span className="text-[11px] text-warn">No hay proveedores configurados. Ve a Configuración → IA.</span>}
-            <Button className="ml-auto" variant="primary" icon={Send} disabled={busy || !input.trim()} onClick={() => void send()}>{busy ? "Respondiendo…" : "Enviar"}</Button>
+            <IconButton icon={listening === "rec" ? Square : Mic} label="Dictar" aria-pressed={listening === "rec"} disabled={listening === "busy"} className="ml-auto" onClick={() => void dictate()} />
+            {listening && <span role="status" className="text-[11px] text-muted">{listening === "rec" ? "Escuchando…" : "Transcribiendo…"}</span>}
+            <Button variant="primary" icon={Send} disabled={busy || !input.trim()} onClick={() => void send()}>{busy ? "Respondiendo…" : "Enviar"}</Button>
           </div>
         </div>
       </div>

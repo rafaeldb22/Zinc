@@ -18,6 +18,17 @@ export interface Platform {
   /** Keep Windows awake while an AI terminal is working; `openPowerOptions` lets the user set the lid action. */
   setKeepAwake(on: boolean): Promise<void>;
   openPowerOptions(): Promise<void>;
+  /** Weather of a city by name (Open-Meteo, from Rust). */
+  weatherGet(city: string): Promise<unknown>;
+  /** Music through the Spicetify extension (local server on 127.0.0.1 inside Zinc). */
+  musicState(): Promise<{ connected: boolean; problem?: string; track?: { title: string; artist: string; playing: boolean } }>;
+  musicCommand(cmd: "playpause" | "next" | "previous"): Promise<void>;
+  /** Writes the extension into Spicetify and applies it: RESTARTS Spotify. */
+  musicInstall(): Promise<string>;
+  /** Dictation with whisper.cpp: what is downloaded, the download (confirmed by the user) and the transcription of a WAV (base64). */
+  voiceStatus(): Promise<{ binary: boolean; models: string[] }>;
+  voiceInstall(model: string): Promise<void>;
+  voiceTranscribe(wavB64: string, model: string): Promise<string>;
   backupList(dir: string | null): Promise<DirEntry[]>;
   backupDelete(path: string): Promise<void>;
   importFile(src: string): Promise<ImportedFile>;
@@ -62,6 +73,13 @@ export const tauriPlatform: Platform = {
   setResident: (on) => invoke("set_resident", { on }),
   setKeepAwake: (on) => invoke("set_keep_awake", { on }),
   openPowerOptions: () => invoke("open_power_options"),
+  weatherGet: (city) => invoke("weather_get", { city }),
+  musicState: () => invoke("music_state"),
+  musicCommand: (cmd) => invoke("music_command", { cmd }),
+  musicInstall: () => invoke("music_install"),
+  voiceStatus: () => invoke("voice_status"),
+  voiceInstall: (modelName) => invoke("voice_install", { modelName }),
+  voiceTranscribe: (wavB64, modelName) => invoke("voice_transcribe", { wavB64, modelName }),
   backupList: (dir) => invoke("backup_list", { dir }),
   backupDelete: (path) => invoke("backup_delete", { path }),
   importFile: (src) => invoke("file_import", { src }),

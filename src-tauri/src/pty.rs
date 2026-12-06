@@ -48,6 +48,9 @@ fn utf8_split(buf: &[u8]) -> usize {
     }
 }
 
+/// Last thing a session sends: a visible note plus a private OSC (ignored by xterm) that Terminal.tsx treats as «the shell exited».
+pub const SESSION_END: &str = "\r\n\x1b[2m[sesión terminada]\x1b[0m\r\n\x1b]777;zinc;end\x07";
+
 /// Streams the terminal's output to `send` (stops when it returns false) and stamps `last_output` on each read.
 fn start_reader(mut reader: Box<dyn Read + Send>, last_output: Arc<AtomicU64>, mut send: impl FnMut(String) -> bool + Send + 'static) {
     std::thread::spawn(move || {
@@ -68,7 +71,7 @@ fn start_reader(mut reader: Box<dyn Read + Send>, last_output: Arc<AtomicU64>, m
                 }
             }
         }
-        let _ = send("\r\n\x1b[2m[sesión terminada]\x1b[0m\r\n".into());
+        let _ = send(SESSION_END.into());
     });
 }
 

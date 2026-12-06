@@ -52,6 +52,8 @@ pub fn team_cli() -> bool {
 /// The team's mailbox for the user's view (the watcher emits `buzon-changed` with the team id).
 #[tauri::command]
 pub fn team_mailbox(paths: State<Paths>, team: String) -> Result<Vec<crate::buzon::Mensaje>, String> {
+    // Created now so the native-inbox watcher recognises this team from its first message.
+    let _ = std::fs::create_dir_all(crate::buzon::ruta(&paths.vault(), &team)?.parent().unwrap());
     crate::buzon::leer(&paths.vault(), &team)
 }
 

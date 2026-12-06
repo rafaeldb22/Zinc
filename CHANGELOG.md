@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.9.3 · 2026-12-06
+
+- **Voz**: botón «Leer en voz alta» en cada respuesta del asistente (voces de Windows) y dictado con whisper.cpp, que se descarga desde Configuración → Voz con comprobación de tamaño y SHA-256.
+- **Tiempo**: tarjeta en Inicio con Open-Meteo; la ciudad se elige en Configuración → General.
+- **Música**: tarjeta con anterior, pausa y siguiente, y botón «Instalar en Spotify» (extensión de Spicetify; reinicia Spotify).
+- **Terminal de IA**: el pegado ya no se duplica, al terminar la sesión aparece «Reiniciar», y la cabecera y las pestañas caben a 800 px.
+- **Buzón del equipo**: guarda los mensajes entre las IAs (antes solo guardaba el estado).
+- **Animaciones**: la onda del título y las barras de uso ya no repintan en cada fotograma, y la barra lateral se pliega sin recalcular el diseño.
+
 ## 0.9.2 · 2026-12-06
 
 - **Automatizaciones entre dos equipos**: los resúmenes, la revisión semanal, la detección de tareas y el mantenimiento de memoria se hacen una sola vez. El equipo principal los ejecuta a su hora; el otro espera 10 minutos y, si el principal no lo hizo, lo ejecuta él. Si ya estaba hecho, muestra el mismo resultado y su aviso. La copia de seguridad, las integraciones y la organización documental corren en cada equipo.

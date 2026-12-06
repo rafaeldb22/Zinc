@@ -15,7 +15,7 @@ export function nextDeliveries(log: Mensaje[], panes: Record<string, number>, de
     const last = delivered[role] ?? { msg: -1, at: 0 };
     const state = log.findLastIndex((m) => m.tipo === "estado" && m.de === role);
     if (state < last.at || log[state]?.texto !== "libre") continue;
-    const next = log.findIndex((m, i) => i > last.msg && m.para === role && m.tipo !== "estado" && m.de !== role);
+    const next = log.findIndex((m, i) => i > last.msg && m.para === role && m.tipo !== "estado" && m.tipo !== "chat" && m.de !== role);
     if (next < 0) continue;
     delivered[role] = { msg: next, at: log.length };
     out.push(log[next]!);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check } from "lucide-react";
+import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check, Mic } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUpdates } from "../updates";
 import { addDevice, chatSyncEnabled, configureSync, DEV_FOLDERS, groupSyncEnabled, setGroupSync, isDeviceId, removeDevice, resolveConflict, setChatSync, shareWorkFolder, syncNow, syncStatus, type WorkFolder } from "../../core/sync";
@@ -18,10 +18,10 @@ import { currentTheme, setTheme, type ThemePref } from "../theme";
 import { PRIVACY_LABEL } from "./Notes";
 import type { Privacy } from "../../core/services/documents";
 
-type Tab = "general" | "sync" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "about";
+type Tab = "general" | "sync" | "ai" | "budget" | "privacy" | "data" | "shortcuts" | "voice" | "about";
 const TABS: { id: Tab; label: string; icon: typeof Cog }[] = [
   { id: "general", label: "General", icon: Cog }, { id: "sync", label: "Sincronización", icon: Wifi }, { id: "ai", label: "IA por API (opcional)", icon: Cpu }, { id: "budget", label: "Presupuestos y uso", icon: Wallet },
-  { id: "privacy", label: "Privacidad", icon: Shield }, { id: "data", label: "Datos y copias", icon: HardDrive }, { id: "shortcuts", label: "Atajos de teclado", icon: Keyboard }, { id: "about", label: "Acerca de", icon: Info },
+  { id: "privacy", label: "Privacidad", icon: Shield }, { id: "data", label: "Datos y copias", icon: HardDrive }, { id: "shortcuts", label: "Atajos de teclado", icon: Keyboard }, { id: "voice", label: "Voz", icon: Mic }, { id: "about", label: "Acerca de", icon: Info },
 ];
 
 export default function Settings() {
@@ -47,6 +47,7 @@ export default function Settings() {
           {tab === "privacy" && <Privacy />}
           {tab === "data" && <Data />}
           {tab === "shortcuts" && <Shortcuts />}
+          {tab === "voice" && <VoiceSettings />}
           {tab === "about" && <About />}
         </div></div>
       </div>
@@ -72,6 +73,9 @@ function General() {
   const [theme, setT] = useState<ThemePref>(currentTheme());
   const [resident, setResident] = useSetting("automations.resident", false);
   const [keepAwake, setKeepAwake] = useSetting("terminal.keepAwake", true);
+  const toast = useUi((s) => s.toast);
+  const [city, setCity] = useSetting("weather.city", "");
+  const [cityDraft, setCityDraft] = useState<string | null>(null);
   return (
     <>
       <Group title="Apariencia">
@@ -84,7 +88,40 @@ function General() {
         <Toggle checked={keepAwake} onChange={(v) => { setKeepAwake(v); void app.platform.setKeepAwake(v).catch(reportError); }} label="Mantener activo mientras la IA trabaja" />
         <Button size="sm" onClick={() => void app.platform.openPowerOptions().catch(reportError)}>Abrir Opciones de energía</Button>
       </Group>
+      <Group title="Tiempo" desc="Ciudad para la tarjeta del tiempo de Inicio (Open-Meteo, sin GPS ni IP: solo se envía el nombre de la ciudad).">
+        <Input aria-label="Ciudad" placeholder="Ciudad, p. ej. Madrid" value={cityDraft ?? city} onChange={(e) => setCityDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={() => { if (cityDraft !== null) setCity(cityDraft.trim()); setCityDraft(null); }} />
+      </Group>
+      <Group title="Música" desc="Control de Spotify desde Inicio con la extensión de Spicetify (debe estar instalado). Instalarla reinicia Spotify. El servidor de Zinc solo escucha en 127.0.0.1 y exige un token.">
+        <Button size="sm" onClick={() => void (async () => {
+          if (!(await confirmDialog("Esto copia la extensión de Zinc a Spicetify y ejecuta «spicetify apply», que reinicia Spotify. ¿Continuar?", { confirmText: "Instalar en Spotify" }))) return;
+          toast(await app.platform.musicInstall(), "success");
+        })().catch(reportError)}>Instalar en Spotify</Button>
+      </Group>
       <Group title="Idioma"><p className="text-xs text-muted">Español. Los textos de la interfaz están centralizados para facilitar futuras traducciones.</p></Group>
+    </>
+  );
+}
+
+function VoiceSettings() {
+  const toast = useUi((s) => s.toast);
+  const status = useData(() => app.platform.voiceStatus(), []);
+  const [model, setModel] = useSetting("voice.model", "base");
+  const [busy, setBusy] = useState(false);
+  const MB = { base: "148 MB", small: "488 MB" }[model as "base"] ?? "";
+  const ready = status.data?.binary && status.data.models.includes(model);
+  const install = async () => {
+    if (!(await confirmDialog(`Se descargarán whisper.cpp (9 MB, github.com/ggml-org/whisper.cpp) y el modelo «${model}» (${MB}, huggingface.co/ggerganov/whisper.cpp). Cada archivo se comprueba con su huella SHA-256 antes de usarse. El audio nunca sale del equipo.`, { confirmText: "Descargar" }))) return;
+    setBusy(true);
+    try { await app.platform.voiceInstall(model); status.reload(); toast("Dictado listo", "success"); } catch (e) { reportError(e); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <Group title="Dictado" desc="Habla en el asistente con el botón del micrófono. La transcripción es local (whisper.cpp). «base» es rápido; «small» acierta más y pesa más.">
+        <Select value={model} onChange={(e) => setModel(e.target.value)} className="w-48" aria-label="Modelo"><option value="base">base (148 MB)</option><option value="small">small (488 MB)</option></Select>
+        <p className="text-xs text-muted">{ready ? "Instalado." : "Sin instalar."}</p>
+        {!ready && <Button size="sm" icon={Download} disabled={busy} onClick={() => void install()}>{busy ? "Descargando…" : "Descargar dictado"}</Button>}
+      </Group>
+      <Group title="Leer en voz alta" desc="Usa las voces de Windows (Configuración de Windows → Hora e idioma → Voz). Hace falta una voz en español."><span /></Group>
     </>
   );
 }
