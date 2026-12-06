@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.10.0 · 2026-12-06
+
+- **Voz**: nueva sección entre Terminal y Inicio. Orbe de puntos 3D con las herramientas de Zinc alrededor, estados «Toca para hablar / Escuchando / Pensando / Hablando», respuesta palabra a palabra, tarjeta «Ahora» con cada paso y lo que tarda, «Hecho hoy», tarjeta de notas encontradas (se iluminan en el universo), pestañas Resumen / Memoria / Conexiones / Actividad, selector de modelo y barra inferior para escribir o hablar (Espacio y Ctrl+Mayús+M).
+- **Llamar y «Ok Jarvis»**: conversación manos libres con detección de voz, filtro de eco y de frases que inventa whisper. «Ok Jarvis» deja el micrófono en espera y descarta sin guardar todo lo que no empiece por esa palabra. Ambos están apagados por defecto, nunca arrancan solos ni con Windows, y mientras el micrófono está abierto hay un indicador rojo en la barra de título y en la bandeja con botón para apagarlo.
+- **Voz local con Piper**: voz neuronal que se descarga desde Configuración → Voz (confirmación, tamaño y SHA-256 comprobados), con las voces de Windows como alternativa.
+- **Permiso del micrófono**: Zinc lo concede solo a sus propias páginas.
+- **Iniciar Ollama**: botón en Ajustes → IA y en el aviso de error para arrancar Ollama cuando no está en marcha; el error ahora lo explica.
+- **Grafo 3D (Universo)**: cinco formas (planeta, galaxia, cubo, espiral temporal y anillos de año) con miniatura, transición entre ellas, polvo de partículas, foco por carpeta y menú de filtros renovado.
+- **Barra lateral**: notas fijadas y carpetas con color y contador, «Nueva nota» y «Personalizar»; las carpetas abren la lista de sus notas.
+- **Animaciones**: Inicio, Tareas y Notas con entradas escalonadas y transiciones suaves; todo respeta «Reducir animaciones».
+- **Tiempo y Música** salen de Zinc (pasan a Xenon): ya no hay tarjetas de tiempo ni de música en Inicio.
+- Mejoras internas: PowerShell se lanza desde System32, el dictado usa un archivo temporal único por transcripción y limpia los restos al arrancar.
+
 ## 0.9.3 · 2026-12-06
 
 - **Voz**: botón «Leer en voz alta» en cada respuesta del asistente (voces de Windows) y dictado con whisper.cpp, que se descarga desde Configuración → Voz con comprobación de tamaño y SHA-256.
