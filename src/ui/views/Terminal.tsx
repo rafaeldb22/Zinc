@@ -121,6 +121,12 @@ export const ROLES: { id: RoleId; name: string; desc: string; tool: Tool }[] = [
 
 interface Start { tool: Tool; model: string; prompt: string; label: string; teamId: string; shared?: boolean; mixed?: boolean; workers?: string[] }
 
+// First team on a PC: Zinc downloads psmux 3.4.0 (x64) into %LOCALAPPDATA%\Zinc	ools, checking its SHA-256. shortcut: x64 only, add the arm64 zip if Zinc ships for it.
+const INSTALL_PSMUX = "$d = Split-Path $mux; $z = Join-Path $env:TEMP 'psmux-3.4.0.zip'; Write-Host 'Instalando psmux 3.4.0...'; " +
+  "try { Invoke-WebRequest -UseBasicParsing 'https://github.com/marlocarlo/psmux/releases/download/v3.4.0/psmux-v3.4.0-windows-x64.zip' -OutFile $z; " +
+  "if ((Get-FileHash $z -Algorithm SHA256).Hash -ne 'A66B6BE7C13C6FA0DC3660A267B9E34EAA91A4EB7F07FBD55A0468018BD0F721') { throw 'hash' }; " +
+  "Expand-Archive -LiteralPath $z -DestinationPath $d -Force } catch { Write-Host ('psmux: ' + $_) } finally { Remove-Item -LiteralPath $z -ErrorAction SilentlyContinue }";
+
 export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mixed">, which: Tool, m: string, prompt: string, vault: string): string {
   const session = "zinc-" + start.teamId;
   if (!/^zinc-[a-f0-9-]{36}$/.test(session)) throw new Error("Sesión de equipo no válida");
@@ -138,7 +144,7 @@ export function sharedTeamCommand(start: Pick<Start, "teamId" | "workers" | "mix
       psQuote(JSON.stringify({ mcpServers: { codex: { command: "powershell.exe", args: ["-NoProfile", "-Command", "npx.cmd --yes --package=@openai/codex@0.115.0 codex mcp-server"] } } })) + "); "
     : "";
   return "$mux = (Get-Command tmux.exe -ErrorAction SilentlyContinue).Source; if (!$mux) { $mux = Join-Path $env:LOCALAPPDATA 'Zinc/tools/psmux-3.4.0/tmux.exe' }; " +
-    "if (!(Test-Path $mux)) { throw 'Instala psmux para abrir un equipo con paneles' }; " + setup +
+    "if (!(Test-Path $mux)) { " + INSTALL_PSMUX + " }; if (!(Test-Path $mux)) { throw 'No se pudo instalar psmux para abrir un equipo con paneles' }; " + setup +
     "& $mux new-session -d -s " + session + " -e CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 -e ZINC_EQUIPO=" + start.teamId + " -e ZINC_ROL=Coordinador -e " + psQuote("ZINC_BOVEDA=" + vault) + " -e \"ZINC_CLAUDE_SETTINGS=$env:ZINC_CLAUDE_EQUIPO_SETTINGS\" -e \"ZINC_CODEX_NOTIFY=$env:ZINC_CODEX_NOTIFY\" " +
     "-e (\"PATH=\" + (Split-Path $mux) + ';' + (Join-Path $env:APPDATA 'npm') + ';' + $env:PATH + ';'); if ($LASTEXITCODE) { throw 'No se pudo abrir la sesión' }; try { " + splits +
     "& $mux send-keys -t " + session + " -l " + psQuote(lead) + "; if ($LASTEXITCODE) { throw 'No se pudo iniciar el coordinador' }; " +
