@@ -18,6 +18,19 @@ export const CHAT_FOLDERS = [
   { id: "zinc-claude-chats", label: "Chats de Claude Code", rel: [".claude", "projects"] },
   { id: "zinc-codex-chats", label: "Chats de Codex", rel: [".codex", "sessions"] },
 ] as const;
+/**
+ * Optional: the development setup, so a second computer can build and release Zinc without hand-copying. The Tauri
+ * signing key (`.tauri`, never in git: losing it stops every installed copy from updating) and the user's Claude
+ * skills, agents and commands. Only between paired devices, over Syncthing's encrypted LAN link. Code goes by git;
+ * toolchains (Rust, Node) and logins stay per machine.
+ */
+export const DEV_FOLDERS = [
+  { id: "zinc-dev-claves", label: "Claves de firma (Tauri)", rel: [".tauri"] },
+  { id: "zinc-dev-skills", label: "Skills de Claude", rel: [".claude", "skills"] },
+  { id: "zinc-dev-agents", label: "Agentes de Claude", rel: [".claude", "agents"] },
+  { id: "zinc-dev-commands", label: "Comandos de Claude", rel: [".claude", "commands"] },
+] as const;
+type Group = readonly { id: string; label: string; rel: readonly string[] }[];
 const api = <T,>(method: string, path: string, body?: unknown) => invoke<T>("sync_api", { method, path, body: body ?? null });
 
 export interface Device { id: string; name: string; connected: boolean; address: string | null }
@@ -55,7 +68,7 @@ export async function configureSync(vaultDir: string) {
   await putFolder(FILES_FOLDER, "Zinc · biblioteca", dirs.files, shareWith);
   await putFolder(STATE_FOLDER, "Zinc · datos", dirs.state, shareWith, false); // pre-restore copies already keep the replaced DB
   // Chat folders, when enabled, follow the same device list.
-  for (const f of CHAT_FOLDERS) if (folders.some((x) => x.id === f.id)) await putFolder(f.id, f.label, await join(await homeDir(), ...f.rel), shareWith);
+  for (const f of [...CHAT_FOLDERS, ...DEV_FOLDERS]) if (folders.some((x) => x.id === f.id)) await putFolder(f.id, f.label, await join(await homeDir(), ...f.rel), shareWith);
   return myID;
 }
 
@@ -101,21 +114,23 @@ export async function shareWorkFolder(folder: string): Promise<{ others: number;
   return { others: Object.keys(all).filter((id) => id !== myID).length, mismatches: folderMismatches(all, myID, folder) };
 }
 
-export async function chatSyncEnabled(): Promise<boolean> {
+export async function groupSyncEnabled(group: Group = CHAT_FOLDERS): Promise<boolean> {
   const folders = await api<{ id: string }[]>("GET", "/rest/config/folders");
-  return CHAT_FOLDERS.every((f) => folders.some((x) => x.id === f.id));
+  return group.every((f) => folders.some((x) => x.id === f.id));
 }
+export const chatSyncEnabled = () => groupSyncEnabled(CHAT_FOLDERS);
 
-/** Turns chat sync on or off. Off only stops syncing: the conversations on each computer are kept. */
-export async function setChatSync(vaultDir: string, on: boolean) {
+/** Turns a folder group on or off. Off only stops syncing: the files on each computer are kept. */
+export async function setGroupSync(vaultDir: string, on: boolean, group: Group = CHAT_FOLDERS) {
   if (on) {
     const { myID } = await api<{ myID: string }>("GET", "/rest/system/status");
-    for (const f of CHAT_FOLDERS) await putFolder(f.id, f.label, await join(await homeDir(), ...f.rel), [{ deviceID: myID }]);
+    for (const f of group) await putFolder(f.id, f.label, await join(await homeDir(), ...f.rel), [{ deviceID: myID }]);
     await configureSync(vaultDir); // adds the paired devices
   } else {
-    for (const f of CHAT_FOLDERS) await api("DELETE", `/rest/config/folders/${f.id}`).catch(() => {});
+    for (const f of group) await api("DELETE", `/rest/config/folders/${f.id}`).catch(() => {});
   }
 }
+export const setChatSync = (vaultDir: string, on: boolean) => setGroupSync(vaultDir, on, CHAT_FOLDERS);
 
 export async function syncStatus(): Promise<SyncStatus> {
   const { myID } = await api<{ myID: string }>("GET", "/rest/system/status");

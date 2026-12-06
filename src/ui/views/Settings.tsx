@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Settings as Cog, Cpu, Wallet, Shield, HardDrive, Keyboard, Info, KeyRound, RefreshCw, Trash2, Download, ShieldCheck, RotateCcw, FolderOpen, Plus, X, Wifi, Copy, Check } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useUpdates } from "../updates";
-import { addDevice, chatSyncEnabled, configureSync, isDeviceId, removeDevice, resolveConflict, setChatSync, shareWorkFolder, syncNow, syncStatus, type WorkFolder } from "../../core/sync";
+import { addDevice, chatSyncEnabled, configureSync, DEV_FOLDERS, groupSyncEnabled, setGroupSync, isDeviceId, removeDevice, resolveConflict, setChatSync, shareWorkFolder, syncNow, syncStatus, type WorkFolder } from "../../core/sync";
 import { lastSyncAt, PRINCIPAL_KEY, type Manifest } from "../../core/stateSync";
 import { app } from "../../app";
 import { loadAiConfig, loadBudget, loadPricing } from "../../ai/client";
@@ -427,6 +427,7 @@ function SyncSettings() {
   const [name, setName] = useState("");
   const [copied, setCopied] = useState(false);
   const [chats, setChats] = useState<boolean | null>(null);
+  const [dev, setDev] = useState<boolean | null>(null);
   const [folders, setFolders] = useState<{ others: number; mismatches: WorkFolder[] } | null>(null);
   // While chat sync is on, keep comparing working folders with the other devices (their answer arrives via sync).
   useEffect(() => {
@@ -441,7 +442,7 @@ function SyncSettings() {
     if (!vault.data) return;
     let stop = false;
     const refresh = () => syncStatus().then((s) => { if (!stop) { setStatus(s); setError(null); } }, (e) => !stop && setError(String(e)));
-    void configureSync(vault.data).then(() => { void chatSyncEnabled().then((v) => !stop && setChats(v)); return refresh(); }, (e) => setError(String(e)));
+    void configureSync(vault.data).then(() => { void chatSyncEnabled().then((v) => !stop && setChats(v)); void groupSyncEnabled(DEV_FOLDERS).then((v) => !stop && setDev(v)); return refresh(); }, (e) => setError(String(e)));
     const t = setInterval(refresh, 4000);
     return () => { stop = true; clearInterval(t); };
   }, [vault.data]);
@@ -513,6 +514,14 @@ function SyncSettings() {
           <li>Solo viajan las conversaciones (<code>.claude\projects</code> y <code>.codex\sessions</code>). Tus inicios de sesión y ajustes no salen de cada equipo.</li>
           <li>Claude agrupa los chats por carpeta: para continuar uno, ábrelo en la misma ruta en los dos equipos (por ejemplo la bóveda o <code>develop\Zinc</code>).</li>
           <li>Usa cada conversación en un equipo a la vez: si se escribe a la vez en los dos, Syncthing guarda ambas versiones sin mezclarlas.</li>
+        </ul>
+      </Group>
+      <Group title="Entorno de desarrollo" desc="Para compilar y publicar Zinc desde cualquiera de tus equipos sin copiar nada a mano. Actívalo en los dos.">
+        <Toggle checked={!!dev} disabled={dev === null} label="Sincronizar claves de firma y skills de Claude"
+          onChange={async (on) => { try { await setGroupSync(vault.data!, on, DEV_FOLDERS); setDev(on); toast(on ? "Activado. Actívalo también en el otro equipo" : "Ya no se sincroniza (se conserva en cada equipo)", "success"); } catch (e) { reportError(e); } }} />
+        <ul className="text-xs text-muted list-disc pl-5 space-y-1">
+          <li>Viajan <code>.tauri</code> (la clave que firma las actualizaciones de Zinc) y <code>.claude\skills</code>, <code>agents</code> y <code>commands</code>. Solo a los equipos que emparejas, cifrado.</li>
+          <li>El código viaja por GitHub, no por aquí. Rust y Node se instalan en cada equipo; los inicios de sesión no salen de él.</li>
         </ul>
       </Group>
       <Group title="Seguridad">
