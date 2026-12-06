@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir, join } from "@tauri-apps/api/path";
 import type { Db } from "./db/types";
+import type { Ledger, LedgerRun } from "../automations/engine";
 import { exportIfChanged, importPeer, keepMine, markSynced, plan, tauriStateStore, type Manifest, type StateStore } from "./stateSync";
 
 export const FOLDER_ID = "zinc-vault";
@@ -232,3 +233,16 @@ export async function autoExport(db: Db, store: StateStore = tauriStateStore): P
   if (sent) await scanFolders([STATE_FOLDER]);
   return sent;
 }
+
+/** Shared automation runs, one `runs-<device>.json` per computer in the state folder: each writes its own, reads the others'. */
+const readRuns = async (id: string): Promise<LedgerRun[]> => { try { return JSON.parse((await tauriStateStore.read(`runs-${id}`)) ?? "[]"); } catch { return []; } };
+export const ledger: Ledger = {
+  async publish(run) {
+    const self = await me();
+    if (!self.peers.length) return;
+    const fresh = (await readRuns(self.id)).filter((r) => Date.now() - Date.parse(r.finished_at) < 3 * 86400_000 && !(r.kind === run.kind && r.scheduled_for === run.scheduled_for));
+    await tauriStateStore.write(`runs-${self.id}`, JSON.stringify([...fresh, { ...run, by: self.name }]));
+    await scanFolders([STATE_FOLDER]);
+  },
+  async peerRuns() { return (await Promise.all((await me()).peers.map((p) => readRuns(p.id)))).flat(); },
+};

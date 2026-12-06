@@ -9,7 +9,7 @@ import { getSetting } from "./core/services/settings";
 import { createVault, ensureAgentFiles } from "./core/vault";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { autoExport, configureIfPaired } from "./core/sync";
+import { autoExport, configureIfPaired, ledger } from "./core/sync";
 import { isImporting, whenIdle } from "./core/stateSync";
 
 export const app: { db: Db; platform: Platform } = { db: tauriDb, platform: tauriPlatform };
@@ -41,7 +41,7 @@ export async function boot(): Promise<{ firstRun: boolean }> {
   await app.platform.setResident(await getSetting(app.db, "automations.resident", false)).catch(() => {});
   await app.platform.setKeepAwake(await getSetting(app.db, "terminal.keepAwake", true)).catch(() => {});
   stopScheduler?.();
-  stopScheduler = startScheduler(app.db, app.platform);
+  stopScheduler = startScheduler(app.db, app.platform, ledger);
   const vault = createVault(app.db, app.platform);
   await ensureAgentFiles(app.platform);
   await vault.fullSync();

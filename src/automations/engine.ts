@@ -1,6 +1,7 @@
 // Local automation engine. Runs only while Zinc (or its tray-resident process) is running; missed
 // runs are recovered once at startup when still relevant. Times follow the system time zone.
 // Daily ones: today's missed run happens once at startup, unless it is «solo de noche» and its time has passed.
+// Two computers: summaries and reviews run once between them (see Ledger); the principal goes first, the other waits GRACE_MS.
 import type { Db } from "../core/db/types";
 import type { Platform } from "../core/platform";
 import { bus } from "../core/bus";
@@ -43,6 +44,27 @@ function catchUpWindowMs(s: Schedule): number {
   if (s.type === "weekly") return 2 * 86400_000;
   if (s.type === "interval") return s.minutes * 60_000;
   return 0;
+}
+
+/** A finished run of a shared automation, published by the computer that did it; the other one shows it instead of repeating it. */
+export interface LedgerRun { kind: string; scheduled_for: string; finished_at: string; by: string; output: string; notify?: { title: string; body?: string } }
+export interface Ledger { publish(run: Omit<LedgerRun, "by">): Promise<void>; peerRuns(): Promise<LedgerRun[]> }
+/** The non-principal computer waits this long past the scheduled time for the principal one (maybe just connecting) to run it first. */
+export const GRACE_MS = 10 * 60_000;
+/** Maintenance of each computer's own data: runs on both, never shared. */
+const LOCAL_KINDS = new Set(["backup", "integrations_sync", "doc_organize"]);
+const isShared = (a: Automation, s: Schedule) => !LOCAL_KINDS.has(a.kind) && (s.type === "daily" || s.type === "weekly");
+
+async function adopt(db: Db, a: Automation, schedule: Schedule, r: LedgerRun, now: Date) {
+  await db.batch([
+    { sql: "INSERT INTO automation_runs(id, automation_id, scheduled_for, started_at, finished_at, status, output) VALUES (?, ?, ?, ?, ?, 'ok', ?)",
+      params: [uid(), a.id, r.scheduled_for, r.finished_at, r.finished_at, `Ejecutada en «${r.by}».
+
+${r.output}`] },
+    { sql: "UPDATE automations SET last_run_at = ?, next_run_at = ? WHERE id = ?", params: [r.finished_at, nextRun(schedule, now)?.toISOString() ?? null, a.id] },
+  ]);
+  if (r.notify) await notify(db, r.notify.title, r.notify.body ?? "", "info", `automation:${a.id}`);
+  bus.emit("automations");
 }
 
 export const DEFAULT_AUTOMATIONS: { kind: string; name: string; schedule: Schedule }[] = [
@@ -136,12 +158,24 @@ export async function runAutomation(db: Db, platform: Platform, a: Automation, s
  * One scheduler pass. At startup (`recover`), each overdue automation runs at most once if still
  * inside its catch-up window; otherwise the miss is recorded as skipped and rescheduled.
  */
-export async function tick(db: Db, platform: Platform, now = new Date(), recover = false) {
-  // With two computers only the principal one runs automations (reminders still show on both).
-  const due = !(await isPrincipal(db)) ? [] :
-    await db.query<Automation>("SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?", [now.toISOString()]);
+export async function tick(db: Db, platform: Platform, now = new Date(), recover = false, ledger?: Ledger) {
+  // With two computers, background intervals run on the principal only; summaries and reviews on both, once (ledger); reminders always.
+  const principal = await isPrincipal(db);
+  const due = (await db.query<Automation>("SELECT * FROM automations WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?", [now.toISOString()]))
+    .filter((a) => principal || (ledger && (LOCAL_KINDS.has(a.kind) || isShared(a, JSON.parse(a.schedule) as Schedule))));
   for (const a of due) {
     const schedule = JSON.parse(a.schedule) as Schedule;
+    // Runs it here unless the other computer already did (then shows its result) or this one must still wait for it.
+    const exec = async (slot: Date) => {
+      const shared = !!ledger && isShared(a, schedule);
+      if (shared) {
+        const peer = await ledger.peerRuns().then((rs) => rs.find((r) => r.kind === a.kind && r.scheduled_for === slot.toISOString()), () => undefined); // sync down: run anyway
+        if (peer) return adopt(db, a, schedule, peer, now);
+        if (!principal && now.getTime() - slot.getTime() < GRACE_MS) return;
+      }
+      const out = await runAutomation(db, platform, a, slot.toISOString());
+      if (out && shared) await ledger.publish({ kind: a.kind, scheduled_for: slot.toISOString(), finished_at: nowIso(), output: out.markdown.slice(0, 50000), notify: out.notify }).catch(() => {});
+    };
     const skip = (why: string) => db.batch([
       { sql: "INSERT INTO automation_runs(id, automation_id, scheduled_for, started_at, finished_at, status, output) VALUES (?, ?, ?, ?, ?, 'skipped', ?)",
         params: [uid(), a.id, a.next_run_at, nowIso(), nowIso(), why] },
@@ -156,14 +190,14 @@ export async function tick(db: Db, platform: Platform, now = new Date(), recover
       if (today > now) await skip("Zinc no estaba abierto a la hora programada; solo se recupera la de hoy, que aún no ha llegado.");
       else if (schedule.night) await skip("Solo de noche: Zinc no estaba abierto a su hora y ya ha pasado.");
       else if (ran) await skip("Ya se ejecutó hoy.");
-      else await runAutomation(db, platform, a, today.toISOString());
+      else await exec(today);
       continue;
     }
     if (recover && now.getTime() - Date.parse(a.next_run_at!) > catchUpWindowMs(schedule)) {
       await skip("Zinc no estaba abierto a la hora programada; la ejecución ya no era relevante.");
       continue;
     }
-    await runAutomation(db, platform, a, a.next_run_at);
+    await exec(new Date(a.next_run_at!));
   }
   await eventReminders(db, now);
   // Enabled automations without a computed next run (e.g. after import) get one.
@@ -191,9 +225,9 @@ export async function eventReminders(db: Db, now = new Date()) {
   }
 }
 
-export function startScheduler(db: Db, platform: Platform, intervalMs = 30_000): () => void {
+export function startScheduler(db: Db, platform: Platform, ledger?: Ledger, intervalMs = 30_000): () => void {
   let stopped = false;
-  void tick(db, platform, new Date(), true);
-  const t = setInterval(() => { if (!stopped) void tick(db, platform); }, intervalMs);
+  void tick(db, platform, new Date(), true, ledger);
+  const t = setInterval(() => { if (!stopped) void tick(db, platform, new Date(), false, ledger); }, intervalMs);
   return () => { stopped = true; clearInterval(t); };
 }

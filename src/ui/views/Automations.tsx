@@ -28,7 +28,7 @@ export default function Automations() {
       <div className="flex-1 overflow-auto p-4 space-y-2 max-w-4xl">
         {principal.data === false && (
           <p role="status" className="rounded-z border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
-            Este equipo no es el principal: aquí las automatizaciones no se ejecutan solas (sí con «Ejecutar ahora»). Se ejecutan en tu equipo principal; puedes cambiarlo en Configuración → Sincronización.
+            Este equipo no es el principal: los resúmenes y revisiones los hace primero el principal y aquí aparecen su resultado. Si el principal no lo ha hecho a los 10 minutos de su hora (apagado o sin red), se ejecuta aquí. Las tareas en segundo plano (organizador) solo corren en el principal. Puedes cambiarlo en Configuración → Sincronización.
           </p>
         )}
         {!list.data?.length ? <Empty icon={Workflow} title="Sin automatizaciones" /> : list.data.map((a) => <AutomationCard key={a.id} a={a} />)}
